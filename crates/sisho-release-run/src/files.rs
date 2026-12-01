@@ -53,8 +53,9 @@ pub fn plan_file_updates(
         }
 
         for (rel_path, content) in manifests {
-            if let Some(updated) = cargo::rewrite_cargo_toml(&content, &local_packages, next_version)
-                .with_context(|| format!("failed to rewrite {}", rel_path.display()))?
+            if let Some(updated) =
+                cargo::rewrite_cargo_toml(&content, &local_packages, next_version)
+                    .with_context(|| format!("failed to rewrite {}", rel_path.display()))?
             {
                 updates.push(FileUpdate {
                     path: rel_path,

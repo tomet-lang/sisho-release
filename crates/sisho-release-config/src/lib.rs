@@ -6,10 +6,33 @@ use std::path::{Component, Path, PathBuf};
 use regex::Regex;
 use serde::Deserialize;
 
+/// Default directory (relative to the repository root) for generated changelog pages.
+pub const DEFAULT_CHANGELOG_DIR: &str = "tmtroot/changelog";
+
 /// Repository-level release configuration from `sisho-release.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
     pub version_files: Vec<VersionFile>,
+    pub changelog: ChangelogConfig,
+}
+
+/// Changelog generation configuration from `[changelog]` in `sisho-release.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangelogConfig {
+    /// Whether `.tmt` changelog page generation is enabled (defaults to `true`).
+    pub enabled: bool,
+    /// Relative directory where per-version `.tmt` changelog pages are written
+    /// (defaults to `tmtroot/changelog`).
+    pub dir: PathBuf,
+}
+
+impl Default for ChangelogConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            dir: PathBuf::from(DEFAULT_CHANGELOG_DIR),
+        }
+    }
 }
 
 /// A custom file whose version string is matched and replaced via regex.
@@ -40,6 +63,15 @@ impl Eq for VersionFile {}
 struct RawConfig {
     #[serde(default)]
     version_files: Vec<RawVersionFile>,
+    #[serde(default)]
+    changelog: RawChangelogConfig,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawChangelogConfig {
+    enabled: Option<bool>,
+    dir: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -56,6 +88,7 @@ pub enum ConfigError {
     EmptyPath {
         index: usize,
     },
+    EmptyChangelogDir,
     UnsafePath {
         path: PathBuf,
     },
@@ -77,9 +110,12 @@ impl fmt::Display for ConfigError {
             Self::EmptyPath { index } => {
                 write!(f, "version_files[{index}].path must not be empty")
             }
+            Self::EmptyChangelogDir => {
+                write!(f, "changelog.dir must not be empty")
+            }
             Self::UnsafePath { path } => write!(
                 f,
-                "version_files path `{}` must be relative and must not escape the repository root",
+                "path `{}` must be relative and must not escape the repository root",
                 path.display()
             ),
             Self::InvalidRegex {
@@ -106,8 +142,11 @@ impl std::error::Error for ConfigError {
             Self::Toml(err) => Some(err),
             Self::InvalidRegex { source, .. } => Some(source),
             Self::EmptyPath { .. }
+            | Self::EmptyChangelogDir
             | Self::UnsafePath { .. }
-            | Self::MissingCaptureGroup { .. } => None,
+            | Self::MissingCaptureGroup { .. } => {
+                None
+            }
         }
     }
 }
@@ -144,7 +183,26 @@ impl Config {
             });
         }
 
-        Ok(Self { version_files })
+        let changelog = ChangelogConfig {
+            enabled: raw.changelog.enabled.unwrap_or(true),
+            dir: match raw.changelog.dir {
+                Some(dir) => {
+                    if dir.as_os_str().is_empty() {
+                        return Err(ConfigError::EmptyChangelogDir);
+                    }
+                    if !is_safe_relative_path(&dir) {
+                        return Err(ConfigError::UnsafePath { path: dir });
+                    }
+                    dir
+                }
+                None => PathBuf::from(DEFAULT_CHANGELOG_DIR),
+            },
+        };
+
+        Ok(Self {
+            version_files,
+            changelog,
+        })
     }
 }
 
@@ -168,6 +226,9 @@ mod tests {
     fn parses_empty_config() {
         let cfg = Config::from_toml("").unwrap();
         assert!(cfg.version_files.is_empty());
+        assert_eq!(cfg.changelog, ChangelogConfig::default());
+        assert!(cfg.changelog.enabled);
+        assert_eq!(cfg.changelog.dir, PathBuf::from(DEFAULT_CHANGELOG_DIR));
     }
 
     #[test]
@@ -237,5 +298,54 @@ pattern = 'v(\d+\.\d+\.\d+)'
                 "expected UnsafePath for `{bad}`, got {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn parses_changelog_config() {
+        let toml = r#"
+[changelog]
+enabled = false
+dir = "docs/releases"
+"#;
+        let cfg = Config::from_toml(toml).unwrap();
+        assert!(!cfg.changelog.enabled);
+        assert_eq!(cfg.changelog.dir, PathBuf::from("docs/releases"));
+    }
+
+    #[test]
+    fn rejects_empty_changelog_dir() {
+        let toml = r#"
+[changelog]
+dir = ""
+"#;
+        let err = Config::from_toml(toml).unwrap_err();
+        assert!(matches!(err, ConfigError::EmptyChangelogDir));
+    }
+
+    #[test]
+    fn rejects_unsafe_changelog_dir() {
+        for bad in ["/etc/passwd", "../outside", "sub/../../outside"] {
+            let toml = format!(
+                r#"
+[changelog]
+dir = "{bad}"
+"#
+            );
+            let err = Config::from_toml(&toml).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::UnsafePath { .. }),
+                "expected UnsafePath for `{bad}`, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_fields_in_changelog() {
+        let toml = r#"
+[changelog]
+unknown = true
+"#;
+        let err = Config::from_toml(toml).unwrap_err();
+        assert!(matches!(err, ConfigError::Toml(_)));
     }
 }

@@ -21,8 +21,15 @@ sisho-release-core   = { path = "crates/sisho-release-core" }
 sisho-release-run    = { path = "crates/sisho-release-run" }
 sisho-release-vcs    = { path = "crates/sisho-release-vcs" }
 #--- Sisho ---
-sisho-sdk   = { git = "https://github.com/tomet-lang/sisho.git" }
-sisho-style = { git = "https://github.com/tomet-lang/sisho-ui.git", features = ["clap"] }
+sisho-sdk = { git = "https://github.com/tomet-lang/sisho.git" }
+sisho-style = { git = "https://github.com/tomet-lang/sisho-ui.git", features = [
+  "clap",
+] }
+#--- Tomet ---
+tomet-ast        = { git = "https://github.com/tomet-lang/tomet.git" }
+tomet-ast-parser = { git = "https://github.com/tomet-lang/tomet.git" }
+tomet-printer    = { git = "https://github.com/tomet-lang/tomet.git" }
+tomet-span       = { git = "https://github.com/tomet-lang/tomet.git" }
 #--- Crates.io ---
 anyhow         = "1"
 clap           = { version = "4.6", features = ["derive"] }

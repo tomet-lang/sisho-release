@@ -183,7 +183,10 @@ mod tests {
     fn parses_version_arg_with_optional_v_prefix() {
         assert_eq!(parse_version_arg("1.2.3").unwrap(), v("1.2.3"));
         assert_eq!(parse_version_arg("v1.2.3").unwrap(), v("1.2.3"));
-        assert_eq!(parse_version_arg("  v0.10.0-rc.1  ").unwrap(), v("0.10.0-rc.1"));
+        assert_eq!(
+            parse_version_arg("  v0.10.0-rc.1  ").unwrap(),
+            v("0.10.0-rc.1")
+        );
         assert!(parse_version_arg("").is_err());
         assert!(parse_version_arg("vv1.2.3").is_err());
         assert!(parse_version_arg("1.2").is_err());

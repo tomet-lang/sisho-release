@@ -7,11 +7,12 @@
 use std::path::PathBuf;
 
 pub mod cargo;
+pub mod changelog;
 pub mod replace;
 pub mod version;
 
 pub use replace::ReplaceError;
-pub use sisho_release_config::{Config, ConfigError, VersionFile};
+pub use sisho_release_config::{ChangelogConfig, Config, ConfigError, VersionFile};
 pub use version::{
     Bump, NotNewer, apply, bump_of, check_requested, next_version, parse_version_arg,
 };

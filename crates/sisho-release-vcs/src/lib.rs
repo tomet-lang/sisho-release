@@ -123,7 +123,10 @@ pub fn open(path: &Path) -> Result<Box<dyn Vcs>> {
         Ok(_) => {}
         Err(err) if err.kind() == ErrorKind::NotFound => {
             if has_ancestor_dir(path, ".jj") {
-                bail!("found a .jj repository at {}, but `jj` is not installed", path.display());
+                bail!(
+                    "found a .jj repository at {}, but `jj` is not installed",
+                    path.display()
+                );
             }
         }
         Err(err) => {
@@ -211,7 +214,14 @@ mod tests {
         run_cmd(
             dir.path(),
             "jj",
-            &["config", "set", "--repo", "--no-pager", "user.name", "Test User"],
+            &[
+                "config",
+                "set",
+                "--repo",
+                "--no-pager",
+                "user.name",
+                "Test User",
+            ],
         );
         run_cmd(
             dir.path(),
@@ -347,18 +357,31 @@ mod tests {
         assert!(!repo.status().unwrap().is_clean());
 
         // Finalize via jj commit -> clean again.
-        run_cmd(dir.path(), "jj", &["commit", "--no-pager", "-m", "chore: wip"]);
+        run_cmd(
+            dir.path(),
+            "jj",
+            &["commit", "--no-pager", "-m", "chore: wip"],
+        );
         assert!(repo.status().unwrap().is_clean());
 
         // Non-empty description on empty `@` also makes jj dirty.
-        run_cmd(dir.path(), "jj", &["describe", "--no-pager", "-m", "pending"]);
+        run_cmd(
+            dir.path(),
+            "jj",
+            &["describe", "--no-pager", "-m", "pending"],
+        );
         assert!(!repo.status().unwrap().is_clean());
     }
 
     #[test]
     fn git_commit_and_tag_creates_release_commit_and_guards_existing_tags() {
         let dir = init_git_repo();
-        git_commit(dir.path(), "Cargo.toml", "version = \"0.1.0\"\n", "feat: init");
+        git_commit(
+            dir.path(),
+            "Cargo.toml",
+            "version = \"0.1.0\"\n",
+            "feat: init",
+        );
 
         let repo = open(dir.path()).unwrap();
         assert!(!repo.tag_exists("v0.1.0").unwrap());
@@ -386,7 +409,12 @@ mod tests {
     #[test]
     fn jj_commit_and_tag_creates_release_commit_and_guards_existing_tags() {
         let dir = init_jj_repo();
-        jj_commit(dir.path(), "Cargo.toml", "version = \"0.1.0\"\n", "feat: init");
+        jj_commit(
+            dir.path(),
+            "Cargo.toml",
+            "version = \"0.1.0\"\n",
+            "feat: init",
+        );
 
         let repo = open(dir.path()).unwrap();
         assert!(!repo.tag_exists("v0.1.0").unwrap());

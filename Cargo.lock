@@ -334,6 +334,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
+name = "countme"
+version = "3.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7704b5fdd17b18ae31c4c1da5a2e0305a2bf17b5249300a9ee9ed7b72114c636"
+
+[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -736,6 +742,12 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
+version = "0.14.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
+
+[[package]]
+name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
@@ -1118,7 +1130,7 @@ dependencies = [
  "miette-derive",
  "once_cell",
  "thiserror 1.0.69",
- "unicode-width",
+ "unicode-width 0.1.14",
 ]
 
 [[package]]
@@ -1506,6 +1518,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3582f63211428f83597b51b2ddb88e2a91a9d52d12831f9d08f5e624e8977422"
 
 [[package]]
+name = "rowan"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "417a3a9f582e349834051b8a10c8d71ca88da4211e4093528e36b9845f6b5f21"
+dependencies = [
+ "countme",
+ "hashbrown 0.14.5",
+ "rustc-hash",
+ "text-size",
+]
+
+[[package]]
 name = "rust-embed"
 version = "8.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1541,6 +1565,12 @@ dependencies = [
  "sha2 0.11.0",
  "walkdir",
 ]
+
+[[package]]
+name = "rustc-hash"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 
 [[package]]
 name = "rustix"
@@ -1735,6 +1765,10 @@ dependencies = [
  "regex",
  "semver",
  "sisho-release-config",
+ "tomet-ast",
+ "tomet-ast-parser",
+ "tomet-printer",
+ "tomet-span",
  "toml_edit",
 ]
 
@@ -1913,6 +1947,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "text-size"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f18aa187839b2bdb1ad2fa35ead8c4c2976b64e4363c386d45ac0f7ee85c9233"
+
+[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2012,6 +2052,219 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
+]
+
+[[package]]
+name = "tomet-address"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "serde",
+ "tomet-ast",
+ "tomet-span",
+ "tomet-tree",
+]
+
+[[package]]
+name = "tomet-ast"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "serde",
+ "tomet-scalar",
+ "tomet-span",
+ "tomet-spelling",
+ "unicode-width 0.2.3",
+]
+
+[[package]]
+name = "tomet-ast-parser"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-ast",
+ "tomet-cst",
+ "tomet-cst-parser",
+ "tomet-lexer",
+ "tomet-lowering",
+ "tomet-position",
+ "tomet-span",
+]
+
+[[package]]
+name = "tomet-config"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-ast",
+ "tomet-ast-parser",
+ "tomet-declaration",
+ "tomet-scalar",
+ "tomet-semantics",
+ "tomet-semantics-core",
+ "tomet-spec-derive",
+ "tomet-style",
+ "tomet-tree",
+]
+
+[[package]]
+name = "tomet-cst"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "rowan",
+]
+
+[[package]]
+name = "tomet-cst-parser"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-cst",
+ "tomet-lexer",
+]
+
+[[package]]
+name = "tomet-declaration"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-ast",
+ "tomet-scalar",
+ "tomet-semantics-core",
+ "tomet-span",
+ "tomet-tree",
+ "tomet-type",
+]
+
+[[package]]
+name = "tomet-lexer"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-cst",
+ "tomet-span",
+]
+
+[[package]]
+name = "tomet-lowering"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-ast",
+ "tomet-cst",
+ "tomet-lexer",
+ "tomet-position",
+ "tomet-scalar",
+ "tomet-span",
+ "tomet-tree",
+]
+
+[[package]]
+name = "tomet-position"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+
+[[package]]
+name = "tomet-printer"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-ast",
+ "tomet-config",
+ "tomet-semantics",
+ "tomet-spelling",
+ "tomet-style",
+ "tomet-tree",
+ "tomet-type",
+]
+
+[[package]]
+name = "tomet-scalar"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "tomet-semantics"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "serde_json",
+ "tomet-address",
+ "tomet-ast",
+ "tomet-declaration",
+ "tomet-scalar",
+ "tomet-semantics-core",
+ "tomet-span",
+ "tomet-tree",
+ "tomet-type",
+]
+
+[[package]]
+name = "tomet-semantics-core"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-ast",
+ "tomet-scalar",
+ "tomet-type",
+]
+
+[[package]]
+name = "tomet-span"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "tomet-spec-derive"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "tomet-spelling"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-scalar",
+ "tomet-type",
+]
+
+[[package]]
+name = "tomet-style"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-ast",
+ "unicode-width 0.2.3",
+]
+
+[[package]]
+name = "tomet-tree"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-ast",
+ "tomet-scalar",
+ "tomet-span",
+]
+
+[[package]]
+name = "tomet-type"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-scalar",
 ]
 
 [[package]]
@@ -2156,6 +2409,12 @@ name = "unicode-width"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7dd6e30e90baa6f72411720665d41d89b9a3d039dc45b8faea1ddd07f617f6af"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "unty"

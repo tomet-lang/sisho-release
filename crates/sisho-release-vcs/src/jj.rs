@@ -72,9 +72,10 @@ impl Vcs for JjRepo {
             ])
             .context("failed to inspect jj working copy `@`")?;
         let text = std::str::from_utf8(&out).context("jj log output is not valid UTF-8")?;
-        let line = text.lines().find(|l| !l.trim().is_empty()).ok_or_else(|| {
-            anyhow::anyhow!("jj log returned no output for working copy `@`")
-        })?;
+        let line = text
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .ok_or_else(|| anyhow::anyhow!("jj log returned no output for working copy `@`"))?;
 
         let mut parts = line.splitn(3, '\t');
         let (Some(json_raw), Some(empty_raw), Some(conflict_raw)) =

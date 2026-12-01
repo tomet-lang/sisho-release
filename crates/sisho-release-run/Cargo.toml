@@ -10,8 +10,8 @@ sisho-release-config = { workspace = true }
 sisho-release-core   = { workspace = true }
 sisho-release-vcs    = { workspace = true }
 # --- Crates.io ---
-anyhow               = { workspace = true }
-semver               = { workspace = true }
+anyhow = { workspace = true }
+semver = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

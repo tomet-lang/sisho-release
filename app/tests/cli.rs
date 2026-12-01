@@ -43,7 +43,15 @@ fn dry_run_and_execute_release_for_git_repo() {
     run_cmd(dir.path(), "git", &["tag", "v0.1.0"]);
     fs::write(dir.path().join("README.md"), "hello").unwrap();
     run_cmd(dir.path(), "git", &["add", "README.md"]);
-    run_cmd(dir.path(), "git", &["commit", "-m", "fix: typo"]);
+    run_cmd(
+        dir.path(),
+        "git",
+        &[
+            "commit",
+            "-m",
+            "fix: handle $var, @tag, [link], and a | b",
+        ],
+    );
 
     let dry = Command::new(bin())
         .args(["--dry-run", "--path"])
@@ -60,6 +68,10 @@ fn dry_run_and_execute_release_for_git_repo() {
     );
     assert!(stdout.contains("commits: 1"), "stdout:\n{stdout}");
     assert!(stdout.contains("next: 0.1.1"), "stdout:\n{stdout}");
+    assert!(
+        stdout.contains("tmtroot/changelog/v0.1.1.tmt"),
+        "stdout:\n{stdout}"
+    );
 
     let exec = Command::new(bin())
         .args(["--path"])
@@ -84,14 +96,26 @@ fn dry_run_and_execute_release_for_git_repo() {
         exec_stdout.contains("tag: v0.1.1"),
         "stdout:\n{exec_stdout}"
     );
+    assert!(exec_stdout.contains("Cargo.toml"), "stdout:\n{exec_stdout}");
     assert!(
-        exec_stdout.contains("Cargo.toml"),
+        exec_stdout.contains("tmtroot/changelog/v0.1.1.tmt"),
         "stdout:\n{exec_stdout}"
     );
     assert!(
         fs::read_to_string(dir.path().join("Cargo.toml"))
             .unwrap()
             .contains("version = \"0.1.1\"")
+    );
+    let changelog =
+        fs::read_to_string(dir.path().join("tmtroot/changelog/v0.1.1.tmt")).unwrap();
+    assert!(changelog.contains("=[v0.1.1]"), "changelog:\n{changelog}");
+    assert!(changelog.contains("==[Fixes]"), "changelog:\n{changelog}");
+    assert!(
+        changelog.contains("$var")
+            && changelog.contains("@tag")
+            && changelog.contains("[link]")
+            && changelog.contains('|'),
+        "changelog:\n{changelog}"
     );
 
     // Re-running immediately should fail cleanly with nothing to release.
@@ -102,10 +126,7 @@ fn dry_run_and_execute_release_for_git_repo() {
         .unwrap();
     assert!(!second.status.success());
     let stderr = String::from_utf8_lossy(&second.stderr);
-    assert!(
-        stderr.contains("nothing to release"),
-        "stderr:\n{stderr}"
-    );
+    assert!(stderr.contains("nothing to release"), "stderr:\n{stderr}");
 }
 
 #[test]
@@ -134,7 +155,11 @@ fn dry_run_and_execute_release_for_jj_repo() {
         "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
-    run_cmd(dir.path(), "jj", &["commit", "--no-pager", "-m", "feat: init"]);
+    run_cmd(
+        dir.path(),
+        "jj",
+        &["commit", "--no-pager", "-m", "feat: init"],
+    );
     run_cmd(
         dir.path(),
         "jj",
@@ -162,6 +187,10 @@ fn dry_run_and_execute_release_for_jj_repo() {
     );
     assert!(stdout.contains("commits: 1"), "stdout:\n{stdout}");
     assert!(stdout.contains("next: 0.2.0"), "stdout:\n{stdout}");
+    assert!(
+        stdout.contains("tmtroot/changelog/v0.2.0.tmt"),
+        "stdout:\n{stdout}"
+    );
 
     let exec = Command::new(bin())
         .args(["--path"])
@@ -179,10 +208,22 @@ fn dry_run_and_execute_release_for_jj_repo() {
         "stdout:\n{exec_stdout}"
     );
     assert!(
+        exec_stdout.contains("tmtroot/changelog/v0.2.0.tmt"),
+        "stdout:\n{exec_stdout}"
+    );
+    assert!(
         fs::read_to_string(dir.path().join("Cargo.toml"))
             .unwrap()
             .contains("version = \"0.2.0\"")
     );
+    let changelog =
+        fs::read_to_string(dir.path().join("tmtroot/changelog/v0.2.0.tmt")).unwrap();
+    assert!(changelog.contains("=[v0.2.0]"), "changelog:\n{changelog}");
+    assert!(
+        changelog.contains("==[Breaking Changes]"),
+        "changelog:\n{changelog}"
+    );
+    assert!(changelog.contains("breaking"), "changelog:\n{changelog}");
 
     // Dirty working copy refuses to release.
     fs::write(dir.path().join("wip.txt"), "wip").unwrap();
