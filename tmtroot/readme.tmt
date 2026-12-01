@@ -16,21 +16,28 @@ Prepare a release of a repository (`sisho-release` / `sisho release`): decide th
 ==[ Workspace Layout ]
 
 -| @dir(crates/sisho-release-config) (`sisho-release-config`) -- Configuration (`sisho-release.toml`) types and validation. Layer 0.
--| @dir(crates/sisho-release-core) (`sisho-release-core`) -- Pure, I/O-free release planning. Layer 0.
--| @dir(crates/sisho-release-vcs) (`sisho-release-vcs`) -- VCS abstraction and `jj`/`git` subprocess adapters. Layer 1.
+-| @dir(crates/sisho-release-vcs) (`sisho-release-vcs`) -- VCS abstraction and `jj`/`git` subprocess adapters. Layer 0.
+-| @dir(crates/sisho-release-core) (`sisho-release-core`) -- Pure, I/O-free release planning. Layer 1.
 -| @dir(crates/sisho-release-run) (`sisho-release-run`) -- Release orchestration, file discovery, and repository writes. Layer 2.
 -| @dir(app) (`sisho-release`) -- CLI binary (`sisho-release`, also invoked as `sisho release`). Layer 3.
 
 ==[ Usage ]
 
-Not implemented yet.
-
 ```bash
-`` sisho-release [VERSION]             # release VERSION, or the next version decided from the commits
+`` sisho-release [OPTIONS] [VERSION]   # release VERSION, or the next version decided from the commits
+`` sisho-release -n, --dry-run         # preview the planned release without modifying the repository
+`` sisho-release --path <PATH>         # repository to release (defaults to ".")
 `` sisho-release --sisho-extension-info  # emit Sisho extension metadata JSON and exit 0
 ``
-`` sisho release [VERSION]             # equivalent invocation via sisho
+`` sisho release [OPTIONS] [VERSION]   # equivalent invocation via sisho
 ```
+
+==[ Configuration ]
+
+Optional repository configuration lives in `sisho-release.toml` (see @file(crates/sisho-release-config/src/lib.rs)):
+
+-| `[[version_files]]` -- custom files to update with `path` and a regex `pattern` (requires a capture group).
+-| `[changelog]` -- `.tmt` changelog page settings: `enabled` (default `true`) and `dir` (default `tmtroot/changelog`).
 
 ==[ Building and Testing ]
 

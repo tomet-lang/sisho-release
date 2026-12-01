@@ -14,6 +14,7 @@
 
 最初は `sisho-changelog` と呼んでいた。同種の道具は、作る物（changelog）ではなく、担う工程か扱う単位で名乗っている。
 
+@table
 |[ 名前の元           ][ 道具 ]
 |[ リリースの工程     ][ release-please、release-plz、cargo-release、semantic-release、release-it、goreleaser ]
 |[ 扱う単位           ][ changesets ]
@@ -24,16 +25,17 @@
 
 ==[ 範囲 ]
 
-|[ 機能                               ][ cargo-release ][ release-plz ][ release-please ][ release-it ][ semantic-release ][ knope ][ cocogitto ][ sisho-release ]
-|[ リリースしてよい状態かの確認       ][ ○ ][ ○ ][ ][ ○ ][ ][ ][ ][ ○ ]
-|[ コミットから次の版を決める         ][ ][ ○ ][ ○ ][ ][ ○ ][ ○ ][ ○ ][ ○ ]
-|[ 版のファイルの書き換え             ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ]
-|[ changelog                          ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ]
-|[ コミットとタグ                     ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ]
-|[ push                               ][ ○ ][ ][ ][ ○ ][ ○ ][ ][ ][ ]
-|[ GitHub などのリリースを作る        ][ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ][ ]
-|[ レジストリへの公開                 ][ ○ ][ ○ ][ ][ ○ ][ ○ ][ ][ ][ ]
-|[ リリース PR                        ][ ][ ○ ][ ○ ][ ][ ][ ][ ][ ]
+@table
+|[ 機能                         ][ cargo-release ][ release-plz ][ release-please ][ release-it ][ semantic-release ][ knope ][ cocogitto ][ sisho-release ]
+|[ リリースしてよい状態かの確認 ][ ○             ][ ○           ][                ][ ○          ][                  ][       ][           ][ ○             ]
+|[ コミットから次の版を決める   ][               ][ ○           ][ ○              ][            ][ ○                ][ ○     ][ ○         ][ ○             ]
+|[ 版のファイルの書き換え       ][ ○             ][ ○           ][ ○              ][ ○          ][ ○                ][ ○     ][ ○         ][ ○             ]
+|[ changelog                    ][ ○             ][ ○           ][ ○              ][ ○          ][ ○                ][ ○     ][ ○         ][ ○             ]
+|[ コミットとタグ               ][ ○             ][ ○           ][ ○              ][ ○          ][ ○                ][ ○     ][ ○         ][ ○             ]
+|[ push                         ][ ○             ][             ][                ][ ○          ][ ○                ][       ][           ][               ]
+|[ GitHub などのリリースを作る  ][               ][ ○           ][ ○              ][ ○          ][ ○                ][ ○     ][           ][               ]
+|[ レジストリへの公開           ][ ○             ][ ○           ][                ][ ○          ][ ○                ][       ][           ][               ]
+|[ リリース PR                  ][               ][ ○           ][ ○              ][            ][                  ][       ][           ][               ]
 
 空欄は「その機能がない」と確かめたものではなく、README と設定の資料から確かめられなかったものを含む。release-plz の確認は、作業中の変更があると止まる既定（`allow_dirty = false`）。
 
@@ -41,14 +43,15 @@
 
 ==[ 次の版の決め方 ]
 
-|[ 道具             ][ 破壊的変更 ][ feat  ][ fix   ][ 0.x のとき ][ 手で指定 ]
-|[ release-plz      ][ major ][ minor ][ patch ][ 破壊的変更は minor、feat は patch。0.0.x は常に patch ][ ]
-|[ knope            ][ major ][ minor ][ patch ][ 0.x は実質 `0.<major>.<minor>` ][ ]
-|[ cocogitto        ][ major ][ minor ][ patch ][ 自動で 1.0.0 には上げない ][ ○ ]
-|[ release-please   ][ major ][ minor ][ patch ][ 上の扱いを設定で選べる（既定はオフ） ][ ○（`release-as`） ]
-|[ semantic-release ][ major ][ minor ][ patch（perf も） ][ 特別な扱いなし ][ ]
-|[ cargo-release    ][ ][ ][ ][ ][ 指定のみ ]
-|[ release-it       ][ ][ ][ ][ ][ 指定か対話 ]
+@table
+|[ 道具             ][ 破壊的変更 ][ feat  ][ fix              ][ 0.x のとき ][ 手で指定 ]
+|[ release-plz      ][ major      ][ minor ][ patch            ][ 破壊的変更は minor、feat は patch。0.0.x は常に patch ][  ]
+|[ knope            ][ major      ][ minor ][ patch            ][ 0.x は実質 `0.<major>.<minor>` ][  ]
+|[ cocogitto        ][ major      ][ minor ][ patch            ][ 自動で 1.0.0 には上げない ][ ○ ]
+|[ release-please   ][ major      ][ minor ][ patch            ][ 上の扱いを設定で選べる（既定はオフ） ][ ○（`release-as`） ]
+|[ semantic-release ][ major      ][ minor ][ patch（perf も） ][ 特別な扱いなし ][  ]
+|[ cargo-release    ][            ][       ][                  ][  ][ 指定のみ ]
+|[ release-it       ][            ][       ][                  ][  ][ 指定か対話 ]
 
 決めたこと:
 
@@ -61,11 +64,12 @@
 
 ==[ 版のファイル ]
 
+@table
 |[ 道具                         ][ 組み込みの形式 ][ それ以外のファイル ]
 |[ knope                        ][ Cargo.toml、Cargo.lock、package.json、package-lock.json、pyproject.toml、go.mod、deno.json、deno.lock、gleam.toml、pom.xml、pubspec.yaml、tauri.conf.json ][ 正規表現 ]
 |[ release-please               ][ 言語ごとの方式 ][ `extra-files` と、ファイルの中の目印（`x-release-please-version`） ]
 |[ cargo-release                ][ Cargo.toml ][ 正規表現の置き換え ]
-|[ release-plz                  ][ Cargo.toml ][ ]
+|[ release-plz                  ][ Cargo.toml ][  ]
 |[ cocogitto                    ][ なし ][ 書き換えの前に任意のコマンド ]
 |[ release-it、semantic-release ][ プラグイン ][ プラグイン ]
 
@@ -73,13 +77,14 @@
 
 ==[ コミットとタグ ]
 
-|[ 道具             ][ タグの既定 ][ コミットメッセージの既定 ]
-|[ cargo-release    ][ `v{版}`（注釈付き） ][ `chore: Release` ]
-|[ release-plz      ][ `v{版}`（パッケージが複数なら `{名前}-v{版}`） ][ ]
-|[ semantic-release ][ `v{版}` ][ `chore(release): {版} [skip ci]` ]
-|[ release-please   ][ `v{版}` ][ `chore(main): release {版}`（PR の題） ]
-|[ cocogitto        ][ 接頭辞なし ][ `chore(version): {版}` ]
-|[ release-it       ][ ][ `Release ${version}` ]
+@table
+|[ 道具             ][ タグの既定                                     ][ コミットメッセージの既定               ]
+|[ cargo-release    ][ `v{版}`（注釈付き）                            ][ `chore: Release`                       ]
+|[ release-plz      ][ `v{版}`（パッケージが複数なら `{名前}-v{版}`） ][                                        ]
+|[ semantic-release ][ `v{版}`                                        ][ `chore(release): {版} [skip ci]`       ]
+|[ release-please   ][ `v{版}`                                        ][ `chore(main): release {版}`（PR の題） ]
+|[ cocogitto        ][ 接頭辞なし                                     ][ `chore(version): {版}`                 ]
+|[ release-it       ][                                                ][ `Release ${version}`                   ]
 
 決めたこと: タグは `v{版}`、コミットは `chore(release): v{版}`。各リポジトリの release.yml は `v*` のタグで動く。
 
@@ -97,6 +102,7 @@ jj-lib を crate として組み込まない理由:
 
 ==[ 設定ファイル ]
 
+@table
 |[ 道具             ][ 設定ファイル ]
 |[ cargo-release    ][ `release.toml`、または Cargo.toml の `[workspace.metadata.release]` ]
 |[ release-plz      ][ `release-plz.toml` ]
@@ -112,19 +118,21 @@ jj-lib を crate として組み込まない理由:
 
 よく知られた Rust のリポジトリ五十個を調べた。
 
-|[ 履歴の置き方                               ][ 数 ][ 例 ]
-|[ 一つのファイルに全版を積み上げる           ][ 約 38 ][ ripgrep、bat、helix、cargo、clap、deno ]
-|[ 積み上げるが系列ごとに分ける               ][ 2 ][ ruff、uv（`changelogs/0.15.x.md`） ]
-|[ 版ごとに一ファイル                         ][ 1 ][ typst（`docs/content/changelog/0.15.1.typ`） ]
-|[ ファイルを持たない（Release やサイトだけ） ][ 約 10 ][ serde、zed、nushell、bevy ]
+@table
+|[ 履歴の置き方                               ][ 数    ][ 例                                           ]
+|[ 一つのファイルに全版を積み上げる           ][ 約 38 ][ ripgrep、bat、helix、cargo、clap、deno       ]
+|[ 積み上げるが系列ごとに分ける               ][ 2     ][ ruff、uv（`changelogs/0.15.x.md`）           ]
+|[ 版ごとに一ファイル                         ][ 1     ][ typst（`docs/content/changelog/0.15.1.typ`） ]
+|[ ファイルを持たない（Release やサイトだけ） ][ 約 10 ][ serde、zed、nushell、bevy                    ]
 
-|[ 誰が書くか                        ][ 数 ]
-|[ 人が整えて書く                    ][ 過半数 ]
-|[ git-cliff（cliff.toml）           ][ 7 ]
-|[ release-plz（中身は git-cliff）   ][ 4 ]
-|[ release-please                    ][ 1 ]
-|[ changesets 系                     ][ 3 ]
-|[ GitHub の自動リリースノート       ][ 約 5 ]
+@table
+|[ 誰が書くか                      ][ 数     ]
+|[ 人が整えて書く                  ][ 過半数 ]
+|[ git-cliff（cliff.toml）         ][ 7      ]
+|[ release-plz（中身は git-cliff） ][ 4      ]
+|[ release-please                  ][ 1      ]
+|[ changesets 系                   ][ 3      ]
+|[ GitHub の自動リリースノート     ][ 約 5   ]
 
 決めたこと:
 
@@ -136,5 +144,6 @@ jj-lib を crate として組み込まない理由:
 
 ==[ 未決と依存 ]
 
-- tomet-printer で書いた `.tmt` を CommonMark に戻すと `$` が変わる。changelog のページを書く前に tomet の側で直す（tomet の `.agents/tasks/printer-escape-roundtrip.md`）。
-- 版のファイルの正規表現の書き方、`sisho-release.toml` の中身。
+- `tomet-printer` のエスケープ往復問題は `tomet` 側で解決済み（`tomet` `a1237a6a`）。@file(crates/sisho-release-core/src/changelog.rs) で `tomet_printer::document_to_tm` を使って `.tmt` ページを生成している。
+- `sisho-release.toml` の構造（`[[version_files]]` と `[changelog]`）は @file(crates/sisho-release-config/src/lib.rs) で確定・実装済み。
+- 残課題: `sisho` 本体のツールチェーンへの組み込み（Step 7）。
