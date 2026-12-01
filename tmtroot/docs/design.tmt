@@ -1,0 +1,140 @@
+=[ sisho-release の設計判断 ]
+
+2026-12-02 の議論の記録。比較は、同じ日に各ツールの README、公式ドキュメント、ソースを読んで取ったもの。
+
+==[ 役割 ]
+
+`sisho-release`（`sisho release [VERSION]`）は、リポジトリのリリースを準備する。
+
+- 担う: リリースしてよい状態かの確認、次の版の決定、版のファイルの書き換え、その版の changelog のページ（`.tmt`）、リリースのコミットとタグ。
+- 担わない: push、GitHub Release（タグの push で各リポジトリの release.yml が作る）、レジストリへの公開。
+- tomet を使う汎用の道具で、tomet のエコシステムのリポジトリ専用ではない。
+
+==[ 名前 ]
+
+最初は `sisho-changelog` と呼んでいた。同種の道具は、作る物（changelog）ではなく、担う工程か扱う単位で名乗っている。
+
+|[ 名前の元           ][ 道具 ]
+|[ リリースの工程     ][ release-please、release-plz、cargo-release、semantic-release、release-it、goreleaser ]
+|[ 扱う単位           ][ changesets ]
+|[ 読む物で修飾       ][ conventional-changelog ]
+|[ ブランド名（造語） ][ git-cliff、cocogitto、knope、towncrier、covector ]
+
+`changelog` という名前のツールもある（crates.io の `changelog`、npm の `changelog`）が、どれも広くは使われていない。作る物と同じ名前は、「表示するのか生成するのか」が名前から読めず、検索でもファイルに埋もれる。造語は採らない。担う工程から `sisho-release` とした。
+
+==[ 範囲 ]
+
+|[ 機能                               ][ cargo-release ][ release-plz ][ release-please ][ release-it ][ semantic-release ][ knope ][ cocogitto ][ sisho-release ]
+|[ リリースしてよい状態かの確認       ][ ○ ][ ○ ][ ][ ○ ][ ][ ][ ][ ○ ]
+|[ コミットから次の版を決める         ][ ][ ○ ][ ○ ][ ][ ○ ][ ○ ][ ○ ][ ○ ]
+|[ 版のファイルの書き換え             ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ]
+|[ changelog                          ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ]
+|[ コミットとタグ                     ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ]
+|[ push                               ][ ○ ][ ][ ][ ○ ][ ○ ][ ][ ][ ]
+|[ GitHub などのリリースを作る        ][ ][ ○ ][ ○ ][ ○ ][ ○ ][ ○ ][ ][ ]
+|[ レジストリへの公開                 ][ ○ ][ ○ ][ ][ ○ ][ ○ ][ ][ ][ ]
+|[ リリース PR                        ][ ][ ○ ][ ○ ][ ][ ][ ][ ][ ]
+
+空欄は「その機能がない」と確かめたものではなく、README と設定の資料から確かめられなかったものを含む。release-plz の確認は、作業中の変更があると止まる既定（`allow_dirty = false`）。
+
+版のファイルの書き換え、changelog、コミットとタグは七つ全部が担う。それを「リリース」を名乗る道具の標準とした。push は担わない（利用者がする）。リリース PR は、PR を使わない運用に合わないので採らない。
+
+==[ 次の版の決め方 ]
+
+|[ 道具             ][ 破壊的変更 ][ feat  ][ fix   ][ 0.x のとき ][ 手で指定 ]
+|[ release-plz      ][ major ][ minor ][ patch ][ 破壊的変更は minor、feat は patch。0.0.x は常に patch ][ ]
+|[ knope            ][ major ][ minor ][ patch ][ 0.x は実質 `0.<major>.<minor>` ][ ]
+|[ cocogitto        ][ major ][ minor ][ patch ][ 自動で 1.0.0 には上げない ][ ○ ]
+|[ release-please   ][ major ][ minor ][ patch ][ 上の扱いを設定で選べる（既定はオフ） ][ ○（`release-as`） ]
+|[ semantic-release ][ major ][ minor ][ patch（perf も） ][ 特別な扱いなし ][ ]
+|[ cargo-release    ][ ][ ][ ][ ][ 指定のみ ]
+|[ release-it       ][ ][ ][ ][ ][ 指定か対話 ]
+
+決めたこと:
+
+- 破壊的変更は major、`feat` は minor、`fix` と `perf` は patch。
+- 0.x では、破壊的変更は minor、`feat` は patch。1.0.0 へは自動では上げない。
+- ほかの型と、Conventional Commits に従わないメッセージは、リリースを求めない（release-plz は patch を上げるが、版を動かすのは上の四つだけとした）。
+- 手で指定した版が優先する。今の版より新しくなければ断る。
+
+実装は @file(crates/sisho-release-core/src/version.rs)。
+
+==[ 版のファイル ]
+
+|[ 道具                         ][ 組み込みの形式 ][ それ以外のファイル ]
+|[ knope                        ][ Cargo.toml、Cargo.lock、package.json、package-lock.json、pyproject.toml、go.mod、deno.json、deno.lock、gleam.toml、pom.xml、pubspec.yaml、tauri.conf.json ][ 正規表現 ]
+|[ release-please               ][ 言語ごとの方式 ][ `extra-files` と、ファイルの中の目印（`x-release-please-version`） ]
+|[ cargo-release                ][ Cargo.toml ][ 正規表現の置き換え ]
+|[ release-plz                  ][ Cargo.toml ][ ]
+|[ cocogitto                    ][ なし ][ 書き換えの前に任意のコマンド ]
+|[ release-it、semantic-release ][ プラグイン ][ プラグイン ]
+
+決めたこと: Cargo.toml と Cargo.lock を組み込みで扱い、ほかは `sisho-release.toml` に正規表現で書く。Cargo.lock も書き換えるのは、Cargo.toml だけを変えると `--locked` のビルドが通らなくなるため（knope も同じ理由で扱う）。
+
+==[ コミットとタグ ]
+
+|[ 道具             ][ タグの既定 ][ コミットメッセージの既定 ]
+|[ cargo-release    ][ `v{版}`（注釈付き） ][ `chore: Release` ]
+|[ release-plz      ][ `v{版}`（パッケージが複数なら `{名前}-v{版}`） ][ ]
+|[ semantic-release ][ `v{版}` ][ `chore(release): {版} [skip ci]` ]
+|[ release-please   ][ `v{版}` ][ `chore(main): release {版}`（PR の題） ]
+|[ cocogitto        ][ 接頭辞なし ][ `chore(version): {版}` ]
+|[ release-it       ][ ][ `Release ${version}` ]
+
+決めたこと: タグは `v{版}`、コミットは `chore(release): v{版}`。各リポジトリの release.yml は `v*` のタグで動く。
+
+==[ jj と git ]
+
+七つの道具は、どれも git だけを相手にする。jj に対応したものはない。このエコシステムは jj を使い、sisho-release も jj も Rust で書かれているので、jj への対応を長所として持つ。
+
+決めたこと: jj のリポジトリでは `jj` のコマンドを、git だけのリポジトリでは `git` のコマンドを呼ぶ。jj の出力は `-T 'json(self)'` で構造のまま受け取る（jj 0.46 で確認）。
+
+jj-lib を crate として組み込まない理由:
+
+- jj-lib は 0.x で、版ごとに API が変わる。長く保つ境界はコマンドの方。
+- 組み込んだ jj-lib の版と、利用者が入れている jj の版がずれうる。コマンドなら利用者の jj をそのまま使う。
+- 兄弟の sisho-history も、git と jj をコマンドで扱っている。
+
+==[ 設定ファイル ]
+
+|[ 道具             ][ 設定ファイル ]
+|[ cargo-release    ][ `release.toml`、または Cargo.toml の `[workspace.metadata.release]` ]
+|[ release-plz      ][ `release-plz.toml` ]
+|[ release-please   ][ `release-please-config.json`、`.release-please-manifest.json` ]
+|[ release-it       ][ `.release-it.json` ]
+|[ semantic-release ][ `.releaserc` ]
+|[ knope            ][ `knope.toml` ]
+|[ cocogitto        ][ `cog.toml` ]
+
+どれも道具の名前を付けている。決めたこと: `sisho-release.toml`（ひとまず）。`release.toml` は cargo-release が使っているので避けた。
+
+==[ changelog ]
+
+よく知られた Rust のリポジトリ五十個を調べた。
+
+|[ 履歴の置き方                               ][ 数 ][ 例 ]
+|[ 一つのファイルに全版を積み上げる           ][ 約 38 ][ ripgrep、bat、helix、cargo、clap、deno ]
+|[ 積み上げるが系列ごとに分ける               ][ 2 ][ ruff、uv（`changelogs/0.15.x.md`） ]
+|[ 版ごとに一ファイル                         ][ 1 ][ typst（`docs/content/changelog/0.15.1.typ`） ]
+|[ ファイルを持たない（Release やサイトだけ） ][ 約 10 ][ serde、zed、nushell、bevy ]
+
+|[ 誰が書くか                        ][ 数 ]
+|[ 人が整えて書く                    ][ 過半数 ]
+|[ git-cliff（cliff.toml）           ][ 7 ]
+|[ release-plz（中身は git-cliff）   ][ 4 ]
+|[ release-please                    ][ 1 ]
+|[ changesets 系                     ][ 3 ]
+|[ GitHub の自動リリースノート       ][ 約 5 ]
+
+決めたこと:
+
+- 版ごとに一つの文書を `.tmt` で書く。一つのファイルに積み上げない。
+- 書式は tomet に任せる。`::export` で CommonMark、HTML、Typst、Pandoc の JSON に出せるので、書式の設定（git-cliff のテンプレートに当たるもの）が道具から消える。
+- 全版を一覧するのは、版ごとの文書を集める tomet の式（`addr(dir:...)::docs.sort(...).map(d => d.link(...))`）を書いた目次の文書。積み上がるのは出力だけ。
+- コミットの解析と分類は git-cliff-core（`default-features = false`）の `Commit` を使う。テンプレート（Tera）は使わない。
+- 版の文書は人が手を入れてよい元ファイル。生成した下書きを整えるのは、`.tmt` だから決まりに反しない。
+
+==[ 未決と依存 ]
+
+- tomet-printer で書いた `.tmt` を CommonMark に戻すと `$` が変わる。changelog のページを書く前に tomet の側で直す（tomet の `.agents/tasks/printer-escape-roundtrip.md`）。
+- 版のファイルの正規表現の書き方、`sisho-release.toml` の中身。
