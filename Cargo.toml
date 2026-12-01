@@ -18,8 +18,10 @@ sisho-release-core = { path = "crates/sisho-release-core" }
 sisho-sdk   = { git = "https://github.com/tomet-lang/sisho.git" }
 sisho-style = { git = "https://github.com/tomet-lang/sisho-ui.git", features = ["clap"] }
 #--- Crates.io ---
-anyhow = "1"
-clap   = { version = "4.6", features = ["derive"] }
+anyhow         = "1"
+clap           = { version = "4.6", features = ["derive"] }
+git-cliff-core = { version = "2.14", default-features = false }
+semver         = "1"
 
 [profile.release]
 opt-level     = 3
