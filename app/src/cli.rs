@@ -1,0 +1,28 @@
+//! Command-line interface definition for `sisho-release`.
+
+use std::path::PathBuf;
+
+use clap::Parser;
+
+/// Top-level CLI arguments for `sisho-release`.
+#[derive(Debug, Parser)]
+#[command(
+    name = "sisho-release",
+    version,
+    about = "Prepare a release: next version, version files, changelog page, commit and tag",
+    styles = sisho_style::clap_styles()
+)]
+pub struct Cli {
+    /// Emit Sisho extension metadata as JSON and exit.
+    #[arg(long = "sisho-extension-info", hide = true)]
+    pub sisho_extension_info: bool,
+
+    /// The version to release. Without it, the next version is decided from the commits since
+    /// the last release.
+    #[arg(value_name = "VERSION")]
+    pub release_version: Option<String>,
+
+    /// Repository to release.
+    #[arg(long, default_value = ".")]
+    pub path: PathBuf,
+}

@@ -1,0 +1,31 @@
+::id(doc-contributing)
+::export(
+  type: commonmark
+  path: "CONTRIBUTING.md"
+)
+::meta(
+  lang: en
+)
+
+$macro.generated_by(self::path)
+
+=[ Contributing to sisho-release ]
+
+==[ Documentation Policy ]
+
+$include(tmt("tmtroot/dev/convention/document.tmt"))
+
+==[ Commit Convention ]
+
+$include(tmt("tmtroot/dev/convention/commit.tmt"))
+
+==[ Verification ]
+
+Before finalizing changes:
+
+```bash
+`` just build
+`` just test
+`` just clippy
+`` just docs-check
+```

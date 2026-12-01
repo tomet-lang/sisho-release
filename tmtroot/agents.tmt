@@ -1,0 +1,50 @@
+::export(
+  type: commonmark
+  path: "AGENTS.md"
+)
+
+$macro.generated_by(self::path)
+
+=[ Sisho Release ]
+
+==[ Agent Behavior ]
+
+$include(tmt("tmtroot/dev/agent/behavior.tmt"))
+
+==[ Core Philosophy & Principles ]
+
+$include(tmt("tmtroot/dev/convention/principles.tmt"))
+
+==[ Single Source of Truth & Documentation ]
+
+$include(tmt("tmtroot/dev/convention/document.tmt"))
+
+==[ Code Comments ]
+
+$include(tmt("tmtroot/dev/convention/code-comment.tmt"))
+
+==[ What this is ]
+
+`sisho-release` prepares a release of a repository: it decides the next version from the commits since the last release, rewrites the version files, writes that version's changelog page as `.tmt`, and makes the release commit and tag. It never pushes. It works on jj and git repositories.
+
+Read @file(CONTRIBUTING.md) for the contribution workflow, commit conventions, and verification steps.
+
+==[ Changes in tomet ]
+
+The `tomet-*` crates are git dependencies, pinned by `Cargo.lock`. A change in a sibling checkout reaches this repository by being pushed there, then taken with `cargo update -p <crate>`.
+
+Never point them at a local checkout with `[patch]` in `.cargo/config.toml`. Cargo then writes the path into `Cargo.lock` and drops the `source` of the patched crate, which the Nix build cannot fetch.
+
+==[ Environment & Tooling ]
+
+$include(tmt("tmtroot/dev/howto/nix.tmt"))
+
+==[ Task tracking & Workspaces ]
+
+$include(tmt("tmtroot/dev/agent/task.tmt"))
+
+==[ Commits & Version Control (jj) ]
+
+$include(tmt("tmtroot/dev/howto/jj.tmt"))
+
+$include(tmt("tmtroot/dev/agent/commit-policy.tmt"))

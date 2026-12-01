@@ -1,0 +1,29 @@
+::kind(writ)
+
+=[ Writ: workspace root ]
+
+Rules the sisho-release repository obeys.
+
+Only the author edits this file. An agent that finds a rule in its way
+proposes an edit here and stops. It does not work around the rule, and it
+does not relax the rule to fit the change it wanted to make.
+
+==[ crate-layering ]
+
+@rule(crate-layering){
+  guard: (twrit: layers)
+
+  layers: (
+    1: ("app")
+    0: ("crates/sisho-release-core")
+  )
+}
+
+==[ tmtroot-output-not-edited ]
+
+@rule(tmtroot-output-not-edited){
+  guard: (runs: "just docs-check")
+}
+
+A file exported from @dir(tmtroot/) is generated. Do not hand-edit it. Edit
+the source and re-export.
