@@ -1,0 +1,3 @@
+[[version_files]]
+path = "nix/pkgs/sisho-release.nix"
+pattern = 'version = "(?<version>[^"]+)";'
