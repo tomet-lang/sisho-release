@@ -395,8 +395,8 @@ mod tests {
             &config,
         );
 
-        assert!(rendered.contains("=[ v0.2.0 ]\nReleased on 2026-12-02."));
-        assert!(rendered.contains("\n\n==[ Features ]\n- "));
+        assert!(rendered.contains("=[ v0.2.0 ]\n\nReleased on 2026-12-02."));
+        assert!(rendered.contains("\n\n==[ Features ]\n\n- "));
     }
 
     #[test]

@@ -870,12 +870,12 @@ dir = "changelogs"
 
         let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/v0.2.0.tmt")).unwrap();
         assert!(
-            changelog.contains("=[ v0.2.0 ]\nReleased on "),
-            "expected padded h1 in changelog:\n{changelog}"
+            changelog.contains("=[ v0.2.0 ]\n\nReleased on "),
+            "expected padded h1 with blank line after in changelog:\n{changelog}"
         );
         assert!(
-            changelog.contains("\n\n==[ Features ]\n- "),
-            "expected padded h2 with blank line before in changelog:\n{changelog}"
+            changelog.contains("\n\n==[ Features ]\n\n- "),
+            "expected padded h2 with blank lines before and after in changelog:\n{changelog}"
         );
     }
 }
