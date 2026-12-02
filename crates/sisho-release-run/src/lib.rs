@@ -139,10 +139,12 @@ pub fn plan_with_repo(repo: &dyn Vcs, requested_version: Option<&str>) -> Result
             let mut updates = files::plan_file_updates(repo.root(), &config, next_ver)?;
             if config.changelog.enabled {
                 let today = today_utc()?;
+                let tomet_config = load_tomet_config(repo.root(), &config.changelog.dir);
                 let content = sisho_release_core::changelog::render_page(
                     next_ver,
                     Some(&today),
                     commits.iter().map(|c| c.message.as_str()),
+                    &tomet_config,
                 );
                 let path =
                     sisho_release_core::changelog::page_path(&config.changelog.dir, next_ver);
@@ -201,6 +203,21 @@ pub fn execute_release(repo: &dyn Vcs, release_plan: &ReleasePlan) -> Result<Rel
         commit_message,
         updated_paths,
     })
+}
+
+/// Loads the governing Tomet config (`vault.config.tmt` + folder layers) for the changelog
+/// directory, walking up to the nearest existing ancestor directory when `changelog_dir` does
+/// not exist yet.
+fn load_tomet_config(repo_root: &Path, changelog_dir: &Path) -> tomet_config::Config {
+    let mut search_dir = repo_root.join(changelog_dir);
+    while !search_dir.is_dir() {
+        if !search_dir.pop() {
+            return tomet_config::Config::default();
+        }
+    }
+    tomet_load_config::find_config_file(&search_dir)
+        .map(|(cfg, _, _)| cfg)
+        .unwrap_or_default()
 }
 
 fn today_utc() -> Result<String> {
@@ -827,6 +844,38 @@ dir = "changelogs"
                 && changelog.contains("[link]")
                 && changelog.contains('|'),
             "expected commit description in changelog:\n{changelog}"
+        );
+    }
+
+    #[test]
+    fn execute_release_respects_vault_tomet_config_for_changelog() {
+        let dir = init_git();
+        setup_sample_project(dir.path());
+        fs::write(
+            dir.path().join("vault.config.tmt"),
+            "::format(section: (space_inside_brackets: true, blank_before: true, blank_after: true))\n",
+        )
+        .unwrap();
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat(core): add widget");
+
+        let summary = release(dir.path(), Some("0.2.0")).unwrap();
+        assert!(
+            summary
+                .updated_paths
+                .contains(&PathBuf::from("tmtroot/changelog/v0.2.0.tmt"))
+        );
+
+        let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/v0.2.0.tmt")).unwrap();
+        assert!(
+            changelog.contains("=[ v0.2.0 ]\nReleased on "),
+            "expected padded h1 in changelog:\n{changelog}"
+        );
+        assert!(
+            changelog.contains("\n\n==[ Features ]\n- "),
+            "expected padded h2 with blank line before in changelog:\n{changelog}"
         );
     }
 }

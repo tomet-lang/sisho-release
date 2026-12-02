@@ -1767,6 +1767,7 @@ dependencies = [
  "sisho-release-config",
  "tomet-ast",
  "tomet-ast-parser",
+ "tomet-config",
  "tomet-printer",
  "tomet-span",
  "toml_edit",
@@ -1782,6 +1783,8 @@ dependencies = [
  "sisho-release-core",
  "sisho-release-vcs",
  "tempfile",
+ "tomet-config",
+ "tomet-load-config",
 ]
 
 [[package]]
@@ -2144,6 +2147,15 @@ source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802
 dependencies = [
  "tomet-cst",
  "tomet-span",
+]
+
+[[package]]
+name = "tomet-load-config"
+version = "0.5.0"
+source = "git+https://github.com/tomet-lang/tomet.git#a1237a6ae1b437d9a401f1e802eba364ccc4f8d8"
+dependencies = [
+ "tomet-ast-parser",
+ "tomet-config",
 ]
 
 [[package]]

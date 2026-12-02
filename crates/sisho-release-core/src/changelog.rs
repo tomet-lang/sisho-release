@@ -25,9 +25,9 @@
 //! # Tomet AST rendering
 //!
 //! The document is constructed directly as a [`tomet_ast::File`] and serialized with
-//! [`tomet_printer::document_to_tm`], so special Tomet characters in commit descriptions
-//! (`$`, `{$ ... }`, `$(...)`, `@name(...)`, `[...]`, `#(id)`, `|`, `` ` ``) are escaped
-//! automatically by the printer.
+//! [`tomet_printer::document_to_tm_with_config`], so special Tomet characters in commit
+//! descriptions (`$`, `{$ ... }`, `$(...)`, `@name(...)`, `[...]`, `#(id)`, `|`, `` ` ``) are
+//! escaped automatically by the printer while respecting vault/folder formatting rules.
 
 use std::path::{Path, PathBuf};
 
@@ -188,14 +188,16 @@ pub fn build_document<'a>(
     File::new(Vec::new(), vec![Block::Section(root)], Span::dummy())
 }
 
-/// Renders a release changelog page as `.tmt` source text using [`tomet_printer::document_to_tm`].
+/// Renders a release changelog page as `.tmt` source text using
+/// [`tomet_printer::document_to_tm_with_config`].
 pub fn render_page<'a>(
     version: &Version,
     release_date: Option<&str>,
     messages: impl IntoIterator<Item = &'a str>,
+    config: &tomet_config::Config,
 ) -> String {
     let doc = build_document(version, release_date, messages);
-    tomet_printer::document_to_tm(&doc)
+    tomet_printer::document_to_tm_with_config(&doc, config)
 }
 
 /// Returns the relative path for a version's changelog `.tmt` page inside `dir`.
@@ -324,6 +326,7 @@ mod tests {
                 "fix: avoid panic on empty repo",
                 "perf: cache parsed commits",
             ],
+            &tomet_config::Config::default(),
         );
 
         assert!(rendered.contains("=[v0.2.0]"));
@@ -343,7 +346,12 @@ mod tests {
 
     #[test]
     fn omits_empty_sections_and_handles_no_commits() {
-        let rendered = render_page(&ver("0.1.1"), None, ["chore(release): v0.1.0", "noise"]);
+        let rendered = render_page(
+            &ver("0.1.1"),
+            None,
+            ["chore(release): v0.1.0", "noise"],
+            &tomet_config::Config::default(),
+        );
         assert!(rendered.contains("=[v0.1.1]"));
         assert!(!rendered.contains("Released on"));
         assert!(!rendered.contains("==["));
@@ -360,12 +368,35 @@ mod tests {
             "perf(text): handle \\backslash and <angle> brackets",
         ];
 
-        let rendered = render_page(&ver("1.0.0"), Some("2026-12-02"), tricky);
+        let rendered = render_page(
+            &ver("1.0.0"),
+            Some("2026-12-02"),
+            tricky,
+            &tomet_config::Config::default(),
+        );
         let parsed = tomet_ast_parser::parse_file(&rendered)
             .expect("rendered changelog with tricky characters must parse cleanly");
 
         let re_rendered = tomet_printer::document_to_tm(&parsed);
         assert_eq!(re_rendered, rendered);
+    }
+
+    #[test]
+    fn respects_format_config_for_sections() {
+        let config = tomet_config::load_config_from_str(
+            "::format(section: (space_inside_brackets: true, blank_before: true, blank_after: true))\n",
+        )
+        .expect("valid format config");
+
+        let rendered = render_page(
+            &ver("0.2.0"),
+            Some("2026-12-02"),
+            ["feat(core): add config"],
+            &config,
+        );
+
+        assert!(rendered.contains("=[ v0.2.0 ]\nReleased on 2026-12-02."));
+        assert!(rendered.contains("\n\n==[ Features ]\n- "));
     }
 
     #[test]

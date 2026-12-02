@@ -9,6 +9,7 @@ license.workspace      = true
 sisho-release-config = { workspace = true }
 # --- Tomet ---
 tomet-ast     = { workspace = true }
+tomet-config  = { workspace = true }
 tomet-printer = { workspace = true }
 tomet-span    = { workspace = true }
 # --- Crates.io ---
