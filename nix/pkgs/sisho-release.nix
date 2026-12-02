@@ -10,7 +10,7 @@ let
     inherit src;
 
     pname = "sisho-release";
-    version = "0.1.0";
+    version = "0.1.1";
   };
 
   cargoArtifacts = craneLib.buildDepsOnly commonArgs;
