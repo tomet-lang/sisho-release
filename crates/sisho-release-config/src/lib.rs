@@ -1,4 +1,4 @@
-//! Configuration loaded from `sisho-release.toml`.
+//! Configuration loaded from `.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml`.
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -9,14 +9,14 @@ use serde::Deserialize;
 /// Default directory (relative to the repository root) for generated changelog pages.
 pub const DEFAULT_CHANGELOG_DIR: &str = "tmtroot/changelog";
 
-/// Repository-level release configuration from `sisho-release.toml`.
+/// Repository-level release configuration from `.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
     pub version_files: Vec<VersionFile>,
     pub changelog: ChangelogConfig,
 }
 
-/// Changelog generation configuration from `[changelog]` in `sisho-release.toml`.
+/// Changelog generation configuration from `[changelog]` in `.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangelogConfig {
     /// Whether `.tmt` changelog page generation is enabled (defaults to `true`).
@@ -81,7 +81,7 @@ struct RawVersionFile {
     pattern: String,
 }
 
-/// Errors produced when parsing or validating `sisho-release.toml`.
+/// Errors produced when parsing or validating release configuration.
 #[derive(Debug)]
 pub enum ConfigError {
     Toml(toml::de::Error),
@@ -106,7 +106,7 @@ pub enum ConfigError {
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Toml(err) => write!(f, "invalid sisho-release.toml: {err}"),
+            Self::Toml(err) => write!(f, "invalid release config: {err}"),
             Self::EmptyPath { index } => {
                 write!(f, "version_files[{index}].path must not be empty")
             }
@@ -152,7 +152,7 @@ impl std::error::Error for ConfigError {
 }
 
 impl Config {
-    /// Parses and validates a `sisho-release.toml` document.
+    /// Parses and validates a release configuration TOML document (`.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml`).
     pub fn from_toml(input: &str) -> Result<Self, ConfigError> {
         let raw: RawConfig = toml::from_str(input).map_err(ConfigError::Toml)?;
         let mut version_files = Vec::with_capacity(raw.version_files.len());

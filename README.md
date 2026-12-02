@@ -6,7 +6,7 @@ Prepare a release of a repository (`sisho-release` / `sisho release`): decide th
 
 ## Workspace Layout
 
-- `crates/sisho-release-config` (`sisho-release-config`) -- Configuration (`sisho-release.toml`) types and validation. Layer 0.
+- `crates/sisho-release-config` (`sisho-release-config`) -- Configuration (`.config/sisho/release.toml` / `.config/sisho-release.toml` / `sisho-release.toml`) types and validation. Layer 0.
 - `crates/sisho-release-vcs` (`sisho-release-vcs`) -- VCS abstraction and `jj`/`git` subprocess adapters. Layer 0.
 - `crates/sisho-release-core` (`sisho-release-core`) -- Pure, I/O-free release planning. Layer 1.
 - `crates/sisho-release-run` (`sisho-release-run`) -- Release orchestration, file discovery, and repository writes. Layer 2.
@@ -25,7 +25,7 @@ sisho release [OPTIONS] [VERSION]   # equivalent invocation via sisho
 
 ## Configuration
 
-Optional repository configuration lives in `sisho-release.toml` (see `crates/sisho-release-config/src/lib.rs`):
+Optional repository configuration lives in `.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml` (having more than one is an error). See `crates/sisho-release-config/src/lib.rs`:
 
 - `[[version_files]]` -- custom files to update with `path` and a regex `pattern` (requires a capture group).
 - `[changelog]` -- `.tmt` changelog page settings: `enabled` (default `true`) and `dir` (default `tmtroot/changelog`).

@@ -73,7 +73,7 @@
 |[ cocogitto                    ][ なし ][ 書き換えの前に任意のコマンド ]
 |[ release-it、semantic-release ][ プラグイン ][ プラグイン ]
 
-決めたこと: Cargo.toml と Cargo.lock を組み込みで扱い、ほかは `sisho-release.toml` に正規表現で書く。Cargo.lock も書き換えるのは、Cargo.toml だけを変えると `--locked` のビルドが通らなくなるため（knope も同じ理由で扱う）。
+決めたこと: Cargo.toml と Cargo.lock を組み込みで扱い、ほかは `.config/sisho/release.toml`（または `.config/sisho-release.toml`、`sisho-release.toml`）に正規表現で書く。Cargo.lock も書き換えるのは、Cargo.toml だけを変えると `--locked` のビルドが通らなくなるため（knope も同じ理由で扱う）。
 
 ==[ コミットとタグ ]
 
@@ -112,7 +112,7 @@ jj-lib を crate として組み込まない理由:
 |[ knope            ][ `knope.toml` ]
 |[ cocogitto        ][ `cog.toml` ]
 
-どれも道具の名前を付けている。決めたこと: `sisho-release.toml`（ひとまず）。`release.toml` は cargo-release が使っているので避けた。
+どれも道具の名前を付けている。決めたこと: `.config/sisho/release.toml`、`.config/sisho-release.toml`、リポジトリ直下の `sisho-release.toml` の 3 箇所を候補とする（複数ある場合は曖昧エラーとして拒否する）。`release.toml`（直下）は cargo-release が使っているので避けた。
 
 ==[ changelog ]
 
@@ -145,5 +145,5 @@ jj-lib を crate として組み込まない理由:
 ==[ 未決と依存 ]
 
 - `tomet-printer` のエスケープ往復問題は `tomet` 側で解決済み（`tomet` `a1237a6a`）。@file(crates/sisho-release-core/src/changelog.rs) で `tomet_printer::document_to_tm` を使って `.tmt` ページを生成している。
-- `sisho-release.toml` の構造（`[[version_files]]` と `[changelog]`）は @file(crates/sisho-release-config/src/lib.rs) で確定・実装済み。
+- 設定ファイル（`.config/sisho/release.toml` / `.config/sisho-release.toml` / `sisho-release.toml`）の構造（`[[version_files]]` と `[changelog]`）は @file(crates/sisho-release-config/src/lib.rs) で確定・実装済み。
 - 残課題: `sisho` 本体のツールチェーンへの組み込み（Step 7）。

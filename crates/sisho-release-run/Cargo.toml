@@ -9,6 +9,8 @@ license.workspace      = true
 sisho-release-config = { workspace = true }
 sisho-release-core   = { workspace = true }
 sisho-release-vcs    = { workspace = true }
+# --- Sisho ---
+sisho-sdk = { workspace = true }
 # --- Tomet ---
 tomet-config      = { workspace = true }
 tomet-load-config = { workspace = true }

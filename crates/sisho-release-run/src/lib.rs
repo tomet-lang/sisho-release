@@ -878,4 +878,62 @@ dir = "changelogs"
             "expected padded h2 with blank lines before and after in changelog:\n{changelog}"
         );
     }
+
+    #[test]
+    fn plan_and_release_load_dot_config_sisho_release_toml() {
+        let dir = init_git();
+        setup_sample_project(dir.path());
+        fs::remove_file(dir.path().join("sisho-release.toml")).unwrap();
+        let config_dir = dir.path().join(".config/sisho");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(
+            config_dir.join("release.toml"),
+            "[changelog]\ndir = \"notes/releases\"\n",
+        )
+        .unwrap();
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat: dot config");
+
+        let release_plan = plan(dir.path(), None).unwrap();
+        assert!(
+            release_plan
+                .updates
+                .iter()
+                .any(|u| u.path == Path::new("notes/releases/v0.1.1.tmt"))
+        );
+
+        let summary = release(dir.path(), None).unwrap();
+        assert!(
+            summary
+                .updated_paths
+                .contains(&PathBuf::from("notes/releases/v0.1.1.tmt"))
+        );
+        assert!(dir.path().join("notes/releases/v0.1.1.tmt").is_file());
+    }
+
+    #[test]
+    fn plan_and_release_fail_when_both_config_files_exist() {
+        let dir = init_git();
+        setup_sample_project(dir.path());
+        let config_dir = dir.path().join(".config/sisho");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(config_dir.join("release.toml"), "").unwrap();
+        fs::write(dir.path().join("sisho-release.toml"), "").unwrap();
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat: conflict");
+
+        let plan_err = plan(dir.path(), None).unwrap_err();
+        let release_err = release(dir.path(), None).unwrap_err();
+        for err in [plan_err, release_err] {
+            let msg = err.to_string();
+            assert!(
+                msg.contains(".config/sisho/release.toml") && msg.contains("sisho-release.toml"),
+                "expected ambiguity error mentioning both paths, got: {msg}"
+            );
+        }
+    }
 }

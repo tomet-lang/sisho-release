@@ -9,14 +9,15 @@ use semver::Version;
 use sisho_release_config::Config;
 use sisho_release_core::{FileUpdate, cargo, replace};
 
-const CONFIG_FILE: &str = "sisho-release.toml";
-
-/// Loads `sisho-release.toml` from `root` if it exists, or returns the default empty config.
+/// Loads `.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml` from `root`
+/// if present (errors if multiple exist), or returns the default empty config.
 pub fn load_config(root: &Path) -> Result<Config> {
-    let path = root.join(CONFIG_FILE);
-    if !path.is_file() {
+    let Some(path) = sisho_sdk::repo_config_locator(root, "release", "toml")
+        .in_root("sisho-release.toml")
+        .resolve()?
+    else {
         return Ok(Config::default());
-    }
+    };
     let content =
         fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
     Config::from_toml(&content).with_context(|| format!("failed to parse {}", path.display()))
@@ -187,5 +188,107 @@ fn join_rel(prefix: &str, seg: &str) -> String {
         seg.to_owned()
     } else {
         format!("{prefix}/{seg}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_config_returns_default_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = load_config(dir.path()).unwrap();
+        assert_eq!(cfg, Config::default());
+    }
+
+    #[test]
+    fn load_config_prefers_dot_config_sisho_release_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_dir = dir.path().join(".config/sisho");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(
+            config_dir.join("release.toml"),
+            "[changelog]\nenabled = false\ndir = \"custom/changelog\"\n",
+        )
+        .unwrap();
+
+        let cfg = load_config(dir.path()).unwrap();
+        assert!(!cfg.changelog.enabled);
+        assert_eq!(cfg.changelog.dir, PathBuf::from("custom/changelog"));
+    }
+
+    #[test]
+    fn load_config_falls_back_to_root_sisho_release_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("sisho-release.toml"),
+            "[changelog]\ndir = \"fallback/changelog\"\n",
+        )
+        .unwrap();
+
+        let cfg = load_config(dir.path()).unwrap();
+        assert!(cfg.changelog.enabled);
+        assert_eq!(cfg.changelog.dir, PathBuf::from("fallback/changelog"));
+    }
+
+    #[test]
+    fn load_config_errors_when_both_configs_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_dir = dir.path().join(".config/sisho");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(config_dir.join("release.toml"), "").unwrap();
+        fs::write(dir.path().join("sisho-release.toml"), "").unwrap();
+
+        let err = load_config(dir.path()).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains(".config/sisho/release.toml") && msg.contains("sisho-release.toml"),
+            "expected ambiguity error mentioning both paths, got: {msg}"
+        );
+    }
+
+    #[test]
+    fn load_config_loads_dot_config_sisho_release_dashed_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_dir = dir.path().join(".config");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(
+            config_dir.join("sisho-release.toml"),
+            "[changelog]\nenabled = false\ndir = \"dashed/changelog\"\n",
+        )
+        .unwrap();
+
+        let cfg = load_config(dir.path()).unwrap();
+        assert!(!cfg.changelog.enabled);
+        assert_eq!(cfg.changelog.dir, PathBuf::from("dashed/changelog"));
+    }
+
+    #[test]
+    fn load_config_errors_when_dot_config_sisho_release_dashed_toml_conflicts() {
+        let dir_with_subdir = tempfile::tempdir().unwrap();
+        let sisho_dir = dir_with_subdir.path().join(".config/sisho");
+        fs::create_dir_all(&sisho_dir).unwrap();
+        fs::write(sisho_dir.join("release.toml"), "").unwrap();
+        fs::write(dir_with_subdir.path().join(".config/sisho-release.toml"), "").unwrap();
+
+        let err = load_config(dir_with_subdir.path()).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains(".config/sisho/release.toml") && msg.contains(".config/sisho-release.toml"),
+            "expected ambiguity error mentioning both paths, got: {msg}"
+        );
+
+        let dir_with_root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir_with_root.path().join(".config")).unwrap();
+        fs::write(dir_with_root.path().join(".config/sisho-release.toml"), "").unwrap();
+        fs::write(dir_with_root.path().join("sisho-release.toml"), "").unwrap();
+
+        let err = load_config(dir_with_root.path()).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains(".config/sisho-release.toml") && msg.contains("sisho-release.toml"),
+            "expected ambiguity error mentioning both paths, got: {msg}"
+        );
     }
 }

@@ -1512,6 +1512,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "repo-dirs"
+version = "0.1.0"
+source = "git+https://github.com/tomet-lang/repo-dirs.git#69e2eab87f5b6c234aa2138f99a261c0c890c90f"
+
+[[package]]
 name = "rle-decode-fast"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1782,6 +1787,7 @@ dependencies = [
  "sisho-release-config",
  "sisho-release-core",
  "sisho-release-vcs",
+ "sisho-sdk",
  "tempfile",
  "tomet-config",
  "tomet-load-config",
@@ -1801,9 +1807,10 @@ dependencies = [
 [[package]]
 name = "sisho-sdk"
 version = "0.1.0"
-source = "git+https://github.com/tomet-lang/sisho.git#090cd8e30b34f844f3d49dff89565e29fecdc353"
+source = "git+https://github.com/tomet-lang/sisho.git#90ff1d329436561871f01ccae14f5b555c2faa65"
 dependencies = [
  "jobserver-gate",
+ "repo-dirs",
  "serde",
  "serde_json",
 ]
