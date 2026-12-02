@@ -20,12 +20,23 @@ craneLib.buildPackage (
   // {
     inherit cargoArtifacts;
 
-    cargoExtraArgs = "-p sisho-release";
+    cargoTestExtraArgs = "--workspace";
 
     doCheck = true;
     nativeCheckInputs = [
       git
       jujutsu
     ];
+    preCheck = ''
+      export HOME=$(mktemp -d)
+      export XDG_CONFIG_HOME="$HOME/.config"
+      mkdir -p "$XDG_CONFIG_HOME"
+      export JJ_CONFIG="$HOME/jj-config.toml"
+      cat > "$JJ_CONFIG" <<'EOF'
+      [user]
+      name = "Test User"
+      email = "test@example.com"
+      EOF
+    '';
   }
 )

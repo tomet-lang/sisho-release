@@ -138,7 +138,7 @@ pub fn plan_with_repo(repo: &dyn Vcs, requested_version: Option<&str>) -> Result
         Some(next_ver) => {
             let mut updates = files::plan_file_updates(repo.root(), &config, next_ver)?;
             if config.changelog.enabled {
-                let today = today_utc();
+                let today = today_utc()?;
                 let content = sisho_release_core::changelog::render_page(
                     next_ver,
                     Some(&today),
@@ -203,12 +203,12 @@ pub fn execute_release(repo: &dyn Vcs, release_plan: &ReleasePlan) -> Result<Rel
     })
 }
 
-fn today_utc() -> String {
+fn today_utc() -> Result<String> {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format_utc_date(secs)
+        .context("system clock is before Unix epoch")?
+        .as_secs();
+    Ok(format_utc_date(secs))
 }
 
 /// Formats a Unix timestamp (seconds since `1970-01-01T00:00:00Z`) as `YYYY-MM-DD`.
@@ -237,47 +237,96 @@ mod tests {
 
     use super::*;
 
-    fn run_cmd(dir: &Path, program: &str, args: &[&str]) {
-        let out = Command::new(program)
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "`{program} {args:?}` failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+    struct TestRepo {
+        _root: TempDir,
+        home: PathBuf,
+        repo: PathBuf,
     }
 
-    fn init_git() -> TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        run_cmd(dir.path(), "git", &["init", "-b", "main"]);
-        run_cmd(dir.path(), "git", &["config", "user.name", "Test"]);
-        run_cmd(
-            dir.path(),
-            "git",
-            &["config", "user.email", "test@example.com"],
-        );
+    impl TestRepo {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().join("home");
+            let repo = root.path().join("repo");
+            fs::create_dir_all(home.join(".config")).unwrap();
+            fs::create_dir_all(&repo).unwrap();
+            fs::write(home.join("jj-config.toml"), "").unwrap();
+            fs::write(home.join(".gitconfig"), "").unwrap();
+            Self {
+                _root: root,
+                home,
+                repo,
+            }
+        }
+
+        fn path(&self) -> &Path {
+            &self.repo
+        }
+
+        fn command(&self, program: &str) -> Command {
+            let mut cmd = Command::new(program);
+            cmd.current_dir(&self.repo)
+                .env("HOME", &self.home)
+                .env("XDG_CONFIG_HOME", self.home.join(".config"))
+                .env("JJ_CONFIG", self.home.join("jj-config.toml"))
+                .env("GIT_CONFIG_GLOBAL", self.home.join(".gitconfig"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_NAME", "Test User")
+                .env("GIT_COMMITTER_NAME", "Test User")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com");
+            cmd
+        }
+
+        fn run_cmd_stdout(&self, program: &str, args: &[&str]) -> String {
+            let out = self
+                .command(program)
+                .args(args)
+                .output()
+                .unwrap_or_else(|e| panic!("failed to run `{program} {args:?}`: {e}"));
+            assert!(
+                out.status.success(),
+                "`{program} {args:?}` failed:\nstdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            );
+            String::from_utf8(out.stdout).unwrap()
+        }
+
+        fn run_cmd(&self, program: &str, args: &[&str]) {
+            self.run_cmd_stdout(program, args);
+        }
+    }
+
+    fn init_git() -> TestRepo {
+        let dir = TestRepo::new();
+        dir.run_cmd("git", &["init", "-b", "main"]);
+        dir.run_cmd("git", &["config", "user.name", "Test User"]);
+        dir.run_cmd("git", &["config", "user.email", "test@example.com"]);
         dir
     }
 
-    fn git_commit(dir: &Path, file: &str, content: &str, msg: &str) {
-        fs::write(dir.join(file), content).unwrap();
-        run_cmd(dir, "git", &["add", file]);
-        run_cmd(dir, "git", &["commit", "-m", msg]);
+    fn git_commit(dir: &TestRepo, file: &str, content: &str, msg: &str) {
+        fs::write(dir.path().join(file), content).unwrap();
+        dir.run_cmd("git", &["add", file]);
+        dir.run_cmd("git", &["commit", "-m", msg]);
     }
 
-    fn init_jj() -> TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        run_cmd(dir.path(), "jj", &["git", "init", "--no-pager"]);
-        run_cmd(
-            dir.path(),
+    fn init_jj() -> TestRepo {
+        let dir = TestRepo::new();
+        dir.run_cmd("jj", &["git", "init", "--no-pager"]);
+        dir.run_cmd(
             "jj",
-            &["config", "set", "--repo", "--no-pager", "user.name", "Test"],
+            &[
+                "config",
+                "set",
+                "--repo",
+                "--no-pager",
+                "user.name",
+                "Test User",
+            ],
         );
-        run_cmd(
-            dir.path(),
+        dir.run_cmd(
             "jj",
             &[
                 "config",
@@ -320,10 +369,10 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
     #[test]
     fn plan_release_from_tag_with_breaking_change_footer() {
         let dir = init_git();
-        git_commit(dir.path(), "a.txt", "1", "feat: init");
-        run_cmd(dir.path(), "git", &["tag", "v1.0.0"]);
+        git_commit(&dir, "a.txt", "1", "feat: init");
+        dir.run_cmd("git", &["tag", "v1.0.0"]);
         git_commit(
-            dir.path(),
+            &dir,
             "b.txt",
             "2",
             "refactor: rewrite core\n\nBREAKING CHANGE: removed old API",
@@ -343,8 +392,8 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
     #[test]
     fn plan_release_explicit_version_validation() {
         let dir = init_git();
-        git_commit(dir.path(), "a.txt", "1", "feat: init");
-        run_cmd(dir.path(), "git", &["tag", "v0.5.0"]);
+        git_commit(&dir, "a.txt", "1", "feat: init");
+        dir.run_cmd("git", &["tag", "v0.5.0"]);
 
         let ok_plan = plan(dir.path(), Some("v0.6.0")).unwrap();
         assert_eq!(ok_plan.next, Some(Version::new(0, 6, 0)));
@@ -357,7 +406,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
     fn plan_release_without_tags_uses_cargo_toml_or_zero_baseline() {
         let dir = init_git();
         git_commit(
-            dir.path(),
+            &dir,
             "Cargo.toml",
             "[package]\nname = \"demo\"\nversion = \"0.2.0\"\n",
             "feat: add feature",
@@ -430,10 +479,10 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
 "#,
         )
         .unwrap();
-        run_cmd(dir.path(), "git", &["add", "."]);
-        run_cmd(dir.path(), "git", &["commit", "-m", "chore: init"]);
-        run_cmd(dir.path(), "git", &["tag", "v0.1.0"]);
-        git_commit(dir.path(), "README.md", "hello", "feat: add widget");
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat: add widget");
 
         let release_plan = plan(dir.path(), None).unwrap();
         assert_eq!(release_plan.next, Some(Version::new(0, 1, 1)));
@@ -478,10 +527,10 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
     fn execute_release_git_updates_files_commits_and_tags() {
         let dir = init_git();
         setup_sample_project(dir.path());
-        run_cmd(dir.path(), "git", &["add", "."]);
-        run_cmd(dir.path(), "git", &["commit", "-m", "chore: init"]);
-        run_cmd(dir.path(), "git", &["tag", "v0.1.0"]);
-        git_commit(dir.path(), "README.md", "hello", "feat: add widget");
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat: add widget");
 
         let repo = vcs::open(dir.path()).unwrap();
         let release_plan = plan_with_repo(repo.as_ref(), None).unwrap();
@@ -516,21 +565,9 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         );
 
         assert!(repo.status().unwrap().is_clean());
-        let head_msg = Command::new("git")
-            .args(["log", "-1", "--format=%s"])
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&head_msg.stdout).trim(),
-            "chore(release): v0.1.1"
-        );
-        let head_files = Command::new("git")
-            .args(["show", "--name-only", "--format=", "HEAD"])
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-        let head_files_text = String::from_utf8_lossy(&head_files.stdout);
+        let head_msg = dir.run_cmd_stdout("git", &["log", "-1", "--format=%s"]);
+        assert_eq!(head_msg.trim(), "chore(release): v0.1.1");
+        let head_files_text = dir.run_cmd_stdout("git", &["show", "--name-only", "--format=", "HEAD"]);
         assert!(
             head_files_text
                 .lines()
@@ -544,17 +581,9 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
             "changelog:\n{changelog}"
         );
         assert!(changelog.contains("add widget"), "changelog:\n{changelog}");
-        let head_sha = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-        let tag_sha = Command::new("git")
-            .args(["rev-parse", "v0.1.1"])
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-        assert_eq!(head_sha.stdout, tag_sha.stdout);
+        let head_sha = dir.run_cmd_stdout("git", &["rev-parse", "HEAD"]);
+        let tag_sha = dir.run_cmd_stdout("git", &["rev-parse", "v0.1.1"]);
+        assert_eq!(head_sha, tag_sha);
 
         let next_plan = plan(dir.path(), None).unwrap();
         assert_eq!(next_plan.commit_count, 0);
@@ -565,22 +594,10 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
     fn execute_release_jj_updates_files_commits_and_tags() {
         let dir = init_jj();
         setup_sample_project(dir.path());
-        run_cmd(
-            dir.path(),
-            "jj",
-            &["commit", "--no-pager", "-m", "chore: init"],
-        );
-        run_cmd(
-            dir.path(),
-            "jj",
-            &["tag", "set", "--no-pager", "v0.1.0", "-r", "@-"],
-        );
+        dir.run_cmd("jj", &["commit", "--no-pager", "-m", "chore: init"]);
+        dir.run_cmd("jj", &["tag", "set", "--no-pager", "v0.1.0", "-r", "@-"]);
         fs::write(dir.path().join("README.md"), "hello").unwrap();
-        run_cmd(
-            dir.path(),
-            "jj",
-            &["commit", "--no-pager", "-m", "feat: add widget"],
-        );
+        dir.run_cmd("jj", &["commit", "--no-pager", "-m", "feat: add widget"]);
 
         let repo = vcs::open(dir.path()).unwrap();
         let release_plan = plan_with_repo(repo.as_ref(), None).unwrap();
@@ -618,8 +635,9 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         let tag = repo.latest_version_tag().unwrap().unwrap();
         assert_eq!(tag.name, "v0.1.1");
 
-        let parent_desc = Command::new("jj")
-            .args([
+        let parent_desc = dir.run_cmd_stdout(
+            "jj",
+            &[
                 "log",
                 "--no-pager",
                 "--no-graph",
@@ -627,20 +645,11 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
                 "@-",
                 "-T",
                 "description",
-            ])
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&parent_desc.stdout).trim(),
-            "chore(release): v0.1.1"
+            ],
         );
-        let jj_diff = Command::new("jj")
-            .args(["diff", "--no-pager", "--summary", "-r", "@-"])
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-        let jj_diff_text = String::from_utf8_lossy(&jj_diff.stdout);
+        assert_eq!(parent_desc.trim(), "chore(release): v0.1.1");
+        let jj_diff_text =
+            dir.run_cmd_stdout("jj", &["diff", "--no-pager", "--summary", "-r", "@-"]);
         assert!(
             jj_diff_text.contains("tmtroot/changelog/v0.1.1.tmt"),
             "expected changelog in jj commit, got:\n{jj_diff_text}"
@@ -662,10 +671,10 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
     fn execute_release_refuses_dirty_repo_without_touching_files() {
         let dir = init_git();
         setup_sample_project(dir.path());
-        run_cmd(dir.path(), "git", &["add", "."]);
-        run_cmd(dir.path(), "git", &["commit", "-m", "chore: init"]);
-        run_cmd(dir.path(), "git", &["tag", "v0.1.0"]);
-        git_commit(dir.path(), "README.md", "hello", "feat: add widget");
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat: add widget");
 
         // Dirty working tree.
         fs::write(dir.path().join("scratch.txt"), "wip").unwrap();
@@ -688,17 +697,17 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
     fn execute_release_refuses_existing_tag_without_touching_files() {
         let dir = init_git();
         setup_sample_project(dir.path());
-        run_cmd(dir.path(), "git", &["add", "."]);
-        run_cmd(dir.path(), "git", &["commit", "-m", "chore: init"]);
-        run_cmd(dir.path(), "git", &["tag", "v0.1.0"]);
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
 
         // Create an unmerged branch with tag v0.2.0 so v0.2.0 exists in the repo
         // even though latest_version_tag() on main is still v0.1.0.
-        run_cmd(dir.path(), "git", &["checkout", "-b", "side"]);
-        git_commit(dir.path(), "side.txt", "side", "feat: side");
-        run_cmd(dir.path(), "git", &["tag", "v0.2.0"]);
-        run_cmd(dir.path(), "git", &["checkout", "main"]);
-        git_commit(dir.path(), "README.md", "hello", "feat: main feature");
+        dir.run_cmd("git", &["checkout", "-b", "side"]);
+        git_commit(&dir, "side.txt", "side", "feat: side");
+        dir.run_cmd("git", &["tag", "v0.2.0"]);
+        dir.run_cmd("git", &["checkout", "main"]);
+        git_commit(&dir, "README.md", "hello", "feat: main feature");
 
         let repo = vcs::open(dir.path()).unwrap();
         let release_plan = plan_with_repo(repo.as_ref(), Some("0.2.0")).unwrap();
@@ -730,10 +739,10 @@ enabled = false
 "#,
         )
         .unwrap();
-        run_cmd(dir.path(), "git", &["add", "."]);
-        run_cmd(dir.path(), "git", &["commit", "-m", "chore: init"]);
-        run_cmd(dir.path(), "git", &["tag", "v0.1.0"]);
-        git_commit(dir.path(), "README.md", "hello", "feat: add widget");
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat: add widget");
 
         let repo = vcs::open(dir.path()).unwrap();
         let release_plan = plan_with_repo(repo.as_ref(), None).unwrap();
@@ -765,10 +774,10 @@ dir = "changelogs"
 "#,
         )
         .unwrap();
-        run_cmd(dir.path(), "git", &["add", "."]);
-        run_cmd(dir.path(), "git", &["commit", "-m", "chore: init"]);
-        run_cmd(dir.path(), "git", &["tag", "v0.1.0"]);
-        git_commit(dir.path(), "README.md", "hello", "feat: custom dir");
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat: custom dir");
 
         let repo = vcs::open(dir.path()).unwrap();
         let release_plan = plan_with_repo(repo.as_ref(), None).unwrap();
@@ -793,11 +802,11 @@ dir = "changelogs"
     fn execute_release_escapes_tomet_special_characters_in_changelog() {
         let dir = init_git();
         setup_sample_project(dir.path());
-        run_cmd(dir.path(), "git", &["add", "."]);
-        run_cmd(dir.path(), "git", &["commit", "-m", "chore: init"]);
-        run_cmd(dir.path(), "git", &["tag", "v0.1.0"]);
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
         git_commit(
-            dir.path(),
+            &dir,
             "README.md",
             "hello",
             "fix(parser): handle $var, @tag, [link], and a | b",

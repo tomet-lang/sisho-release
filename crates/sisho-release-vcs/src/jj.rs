@@ -156,18 +156,18 @@ impl Vcs for JjRepo {
             return Ok(None);
         };
 
-        if tag_json.target.len() != 1 {
-            bail!(
-                "tag `{}` has {} targets (conflicted or deleted)",
-                tag_json.name,
-                tag_json.target.len()
-            );
-        }
+        let name = tag_json.name;
+        let [target]: [String; 1] = tag_json.target.try_into().map_err(|targets: Vec<String>| {
+            anyhow::anyhow!(
+                "tag `{name}` has {} targets (conflicted or deleted)",
+                targets.len()
+            )
+        })?;
 
         Ok(Some(Tag {
-            name: tag_json.name,
+            name,
             version,
-            target: tag_json.target.into_iter().next().unwrap(),
+            target,
         }))
     }
 

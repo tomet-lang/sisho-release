@@ -8,8 +8,8 @@ use std::process::{Command, Output};
 
 use anyhow::{Context, Result, bail};
 
-/// Run `program` with `args` in `root`, returning the raw [`Output`].
-pub(crate) fn run_output<I, S>(root: &Path, program: &str, args: I) -> Result<Output>
+/// Run `program` with `args` in `root`, returning the raw `std::io::Result<Output>`.
+pub(crate) fn run_output_io<I, S>(root: &Path, program: &str, args: I) -> std::io::Result<Output>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -18,6 +18,15 @@ where
         .args(args)
         .current_dir(root)
         .output()
+}
+
+/// Run `program` with `args` in `root`, returning the raw [`Output`].
+pub(crate) fn run_output<I, S>(root: &Path, program: &str, args: I) -> Result<Output>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    run_output_io(root, program, args)
         .with_context(|| format!("failed to spawn `{program}` in {}", root.display()))
 }
 

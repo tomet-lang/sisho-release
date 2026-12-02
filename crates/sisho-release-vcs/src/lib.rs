@@ -10,7 +10,6 @@ mod process;
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use semver::Version;
@@ -107,11 +106,9 @@ pub fn open(path: &Path) -> Result<Box<dyn Vcs>> {
         bail!("path does not exist: {}", path.display());
     }
 
-    match Command::new("jj")
-        .args(["root", "--no-pager"])
-        .current_dir(path)
-        .output()
-    {
+    let is_jj_repo = has_ancestor_dir(path, ".jj")?;
+
+    match process::run_output_io(path, "jj", ["root", "--no-pager"]) {
         Ok(out) if out.status.success() => {
             let root = PathBuf::from(
                 String::from_utf8(out.stdout)
@@ -120,9 +117,25 @@ pub fn open(path: &Path) -> Result<Box<dyn Vcs>> {
             );
             return Ok(Box::new(JjRepo::new(root)));
         }
-        Ok(_) => {}
+        Ok(out) => {
+            if is_jj_repo {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let detail = stderr.trim();
+                if detail.is_empty() {
+                    bail!(
+                        "found a .jj repository at {}, but `jj root` exited with status {}",
+                        path.display(),
+                        out.status
+                    );
+                }
+                bail!(
+                    "found a .jj repository at {}, but `jj root` failed: {detail}",
+                    path.display()
+                );
+            }
+        }
         Err(err) if err.kind() == ErrorKind::NotFound => {
-            if has_ancestor_dir(path, ".jj") {
+            if is_jj_repo {
                 bail!(
                     "found a .jj repository at {}, but `jj` is not installed",
                     path.display()
@@ -134,11 +147,7 @@ pub fn open(path: &Path) -> Result<Box<dyn Vcs>> {
         }
     }
 
-    match Command::new("git")
-        .args(["rev-parse", "--show-toplevel"])
-        .current_dir(path)
-        .output()
-    {
+    match process::run_output_io(path, "git", ["rev-parse", "--show-toplevel"]) {
         Ok(out) if out.status.success() => {
             let root = PathBuf::from(
                 String::from_utf8(out.stdout)
@@ -158,17 +167,16 @@ pub(crate) fn parse_version_tag(name: &str) -> Option<Version> {
     Version::parse(raw).ok()
 }
 
-fn has_ancestor_dir(start: &Path, name: &str) -> bool {
-    let Ok(abs) = std::fs::canonicalize(start) else {
-        return false;
-    };
-    abs.ancestors().any(|dir| dir.join(name).is_dir())
+fn has_ancestor_dir(start: &Path, name: &str) -> Result<bool> {
+    let abs = std::fs::canonicalize(start)
+        .with_context(|| format!("failed to canonicalize path {}", start.display()))?;
+    Ok(abs.ancestors().any(|dir| dir.join(name).is_dir()))
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
 
     use semver::Version;
@@ -176,43 +184,80 @@ mod tests {
 
     use super::*;
 
-    fn run_cmd(dir: &Path, program: &str, args: &[&str]) {
-        let out = Command::new(program)
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap_or_else(|e| panic!("failed to run `{program} {args:?}`: {e}"));
-        assert!(
-            out.status.success(),
-            "`{program} {args:?}` failed:\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
-        );
+    struct TestRepo {
+        _root: TempDir,
+        home: PathBuf,
+        repo: PathBuf,
     }
 
-    fn init_git_repo() -> TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        run_cmd(dir.path(), "git", &["init", "-b", "main"]);
-        run_cmd(dir.path(), "git", &["config", "user.name", "Test User"]);
-        run_cmd(
-            dir.path(),
-            "git",
-            &["config", "user.email", "test@example.com"],
-        );
+    impl TestRepo {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().join("home");
+            let repo = root.path().join("repo");
+            fs::create_dir_all(home.join(".config")).unwrap();
+            fs::create_dir_all(&repo).unwrap();
+            fs::write(home.join("jj-config.toml"), "").unwrap();
+            fs::write(home.join(".gitconfig"), "").unwrap();
+            Self {
+                _root: root,
+                home,
+                repo,
+            }
+        }
+
+        fn path(&self) -> &Path {
+            &self.repo
+        }
+
+        fn command(&self, program: &str) -> Command {
+            let mut cmd = Command::new(program);
+            cmd.current_dir(&self.repo)
+                .env("HOME", &self.home)
+                .env("XDG_CONFIG_HOME", self.home.join(".config"))
+                .env("JJ_CONFIG", self.home.join("jj-config.toml"))
+                .env("GIT_CONFIG_GLOBAL", self.home.join(".gitconfig"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_NAME", "Test User")
+                .env("GIT_COMMITTER_NAME", "Test User")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com");
+            cmd
+        }
+
+        fn run_cmd(&self, program: &str, args: &[&str]) {
+            let out = self
+                .command(program)
+                .args(args)
+                .output()
+                .unwrap_or_else(|e| panic!("failed to run `{program} {args:?}`: {e}"));
+            assert!(
+                out.status.success(),
+                "`{program} {args:?}` failed:\nstdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            );
+        }
+    }
+
+    fn init_git_repo() -> TestRepo {
+        let dir = TestRepo::new();
+        dir.run_cmd("git", &["init", "-b", "main"]);
+        dir.run_cmd("git", &["config", "user.name", "Test User"]);
+        dir.run_cmd("git", &["config", "user.email", "test@example.com"]);
         dir
     }
 
-    fn git_commit(dir: &Path, file: &str, content: &str, message: &str) {
-        fs::write(dir.join(file), content).unwrap();
-        run_cmd(dir, "git", &["add", file]);
-        run_cmd(dir, "git", &["commit", "-m", message]);
+    fn git_commit(dir: &TestRepo, file: &str, content: &str, message: &str) {
+        fs::write(dir.path().join(file), content).unwrap();
+        dir.run_cmd("git", &["add", file]);
+        dir.run_cmd("git", &["commit", "-m", message]);
     }
 
-    fn init_jj_repo() -> TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        run_cmd(dir.path(), "jj", &["git", "init", "--no-pager"]);
-        run_cmd(
-            dir.path(),
+    fn init_jj_repo() -> TestRepo {
+        let dir = TestRepo::new();
+        dir.run_cmd("jj", &["git", "init", "--no-pager"]);
+        dir.run_cmd(
             "jj",
             &[
                 "config",
@@ -223,8 +268,7 @@ mod tests {
                 "Test User",
             ],
         );
-        run_cmd(
-            dir.path(),
+        dir.run_cmd(
             "jj",
             &[
                 "config",
@@ -238,9 +282,9 @@ mod tests {
         dir
     }
 
-    fn jj_commit(dir: &Path, file: &str, content: &str, message: &str) {
-        fs::write(dir.join(file), content).unwrap();
-        run_cmd(dir, "jj", &["commit", "--no-pager", "-m", message]);
+    fn jj_commit(dir: &TestRepo, file: &str, content: &str, message: &str) {
+        fs::write(dir.path().join(file), content).unwrap();
+        dir.run_cmd("jj", &["commit", "--no-pager", "-m", message]);
     }
 
     #[test]
@@ -268,13 +312,13 @@ mod tests {
     #[test]
     fn git_tags_commits_and_dirty_status() {
         let dir = init_git_repo();
-        git_commit(dir.path(), "a.txt", "1", "feat: initial");
-        run_cmd(dir.path(), "git", &["tag", "v0.2.0"]);
-        git_commit(dir.path(), "a.txt", "2", "fix: bug");
-        run_cmd(dir.path(), "git", &["tag", "v0.10.0"]);
-        run_cmd(dir.path(), "git", &["tag", "v-ignored"]);
+        git_commit(&dir, "a.txt", "1", "feat: initial");
+        dir.run_cmd("git", &["tag", "v0.2.0"]);
+        git_commit(&dir, "a.txt", "2", "fix: bug");
+        dir.run_cmd("git", &["tag", "v0.10.0"]);
+        dir.run_cmd("git", &["tag", "v-ignored"]);
         git_commit(
-            dir.path(),
+            &dir,
             "b.txt",
             "3",
             "feat: next feature\n\nBREAKING CHANGE: api changed",
@@ -313,25 +357,13 @@ mod tests {
     #[test]
     fn jj_tags_commits_and_dirty_states() {
         let dir = init_jj_repo();
-        jj_commit(dir.path(), "a.txt", "1", "feat: initial");
-        run_cmd(
-            dir.path(),
-            "jj",
-            &["tag", "set", "--no-pager", "v0.2.0", "-r", "@-"],
-        );
-        jj_commit(dir.path(), "a.txt", "2", "fix: bug");
-        run_cmd(
-            dir.path(),
-            "jj",
-            &["tag", "set", "--no-pager", "v0.10.0", "-r", "@-"],
-        );
-        run_cmd(
-            dir.path(),
-            "jj",
-            &["tag", "set", "--no-pager", "v-ignored", "-r", "@-"],
-        );
+        jj_commit(&dir, "a.txt", "1", "feat: initial");
+        dir.run_cmd("jj", &["tag", "set", "--no-pager", "v0.2.0", "-r", "@-"]);
+        jj_commit(&dir, "a.txt", "2", "fix: bug");
+        dir.run_cmd("jj", &["tag", "set", "--no-pager", "v0.10.0", "-r", "@-"]);
+        dir.run_cmd("jj", &["tag", "set", "--no-pager", "v-ignored", "-r", "@-"]);
         jj_commit(
-            dir.path(),
+            &dir,
             "b.txt",
             "3",
             "feat: next feature\n\nBREAKING CHANGE: api changed",
@@ -357,31 +389,18 @@ mod tests {
         assert!(!repo.status().unwrap().is_clean());
 
         // Finalize via jj commit -> clean again.
-        run_cmd(
-            dir.path(),
-            "jj",
-            &["commit", "--no-pager", "-m", "chore: wip"],
-        );
+        dir.run_cmd("jj", &["commit", "--no-pager", "-m", "chore: wip"]);
         assert!(repo.status().unwrap().is_clean());
 
         // Non-empty description on empty `@` also makes jj dirty.
-        run_cmd(
-            dir.path(),
-            "jj",
-            &["describe", "--no-pager", "-m", "pending"],
-        );
+        dir.run_cmd("jj", &["describe", "--no-pager", "-m", "pending"]);
         assert!(!repo.status().unwrap().is_clean());
     }
 
     #[test]
     fn git_commit_and_tag_creates_release_commit_and_guards_existing_tags() {
         let dir = init_git_repo();
-        git_commit(
-            dir.path(),
-            "Cargo.toml",
-            "version = \"0.1.0\"\n",
-            "feat: init",
-        );
+        git_commit(&dir, "Cargo.toml", "version = \"0.1.0\"\n", "feat: init");
 
         let repo = open(dir.path()).unwrap();
         assert!(!repo.tag_exists("v0.1.0").unwrap());
@@ -409,12 +428,7 @@ mod tests {
     #[test]
     fn jj_commit_and_tag_creates_release_commit_and_guards_existing_tags() {
         let dir = init_jj_repo();
-        jj_commit(
-            dir.path(),
-            "Cargo.toml",
-            "version = \"0.1.0\"\n",
-            "feat: init",
-        );
+        jj_commit(&dir, "Cargo.toml", "version = \"0.1.0\"\n", "feat: init");
 
         let repo = open(dir.path()).unwrap();
         assert!(!repo.tag_exists("v0.1.0").unwrap());
@@ -437,5 +451,35 @@ mod tests {
             .commit_and_tag("chore(release): v0.1.1", "v0.1.1", &[])
             .unwrap_err();
         assert!(err.to_string().contains("already exists"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_errors_instead_of_falling_back_to_git_when_jj_dir_is_corrupted() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RestorePerms(PathBuf);
+        impl Drop for RestorePerms {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+            }
+        }
+
+        let dir = init_git_repo();
+        git_commit(&dir, "a.txt", "1", "feat: init");
+        let jj_dir = dir.path().join(".jj");
+        fs::create_dir_all(&jj_dir).unwrap();
+        fs::set_permissions(&jj_dir, fs::Permissions::from_mode(0o000)).unwrap();
+        let _guard = RestorePerms(jj_dir);
+
+        let err = match open(dir.path()) {
+            Ok(_) => panic!("expected open() to fail when .jj exists but `jj root` fails"),
+            Err(err) => err,
+        };
+        let msg = err.to_string();
+        assert!(
+            msg.contains("found a .jj repository") && msg.contains("jj root"),
+            "unexpected error: {msg}"
+        );
     }
 }
