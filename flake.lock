@@ -1149,11 +1149,11 @@
         "twrit": []
       },
       "locked": {
-        "lastModified": 1796139651,
-        "narHash": "sha256-yHono5jshwNbchLqEnWLj7s5H2G6Z9PMm3Nx0lPL72U=",
+        "lastModified": 1796227569,
+        "narHash": "sha256-pVOR1YbmflxNyzZh40AynOmt8wnqMCKJ2EKGJ4+KJwo=",
         "owner": "tomet-lang",
         "repo": "tomet",
-        "rev": "fc4687a6fb07be39a831d13f3bdbdbb7693aac1c",
+        "rev": "27f19852c01b1540818f969da84a56b8ec7b9d5b",
         "type": "github"
       },
       "original": {

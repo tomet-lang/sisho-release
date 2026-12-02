@@ -140,18 +140,42 @@ pub fn plan_with_repo(repo: &dyn Vcs, requested_version: Option<&str>) -> Result
             if config.changelog.enabled {
                 let today = today_utc()?;
                 let tomet_config = load_tomet_config(repo.root(), &config.changelog.dir);
-                let content = sisho_release_core::changelog::render_page(
-                    next_ver,
-                    &config.changelog.title,
-                    Some(&today),
-                    commits.iter().map(|c| c.message.as_str()),
-                    &tomet_config,
-                );
                 let path = sisho_release_core::changelog::page_path(
                     &config.changelog.dir,
                     &config.changelog.filename,
                     next_ver,
                 );
+                let content = if let Some(blueprint_rel) = &config.changelog.blueprint {
+                    let blueprint_path = repo.root().join(blueprint_rel);
+                    let blueprint_src = fs::read_to_string(&blueprint_path).with_context(|| {
+                        format!(
+                            "failed to read changelog blueprint {}",
+                            blueprint_path.display()
+                        )
+                    })?;
+                    sisho_release_core::changelog::render_page_from_blueprint(
+                        &blueprint_src,
+                        &path,
+                        next_ver,
+                        Some(&today),
+                        commits.iter().map(|c| c.message.as_str()),
+                        &tomet_config,
+                    )
+                    .with_context(|| {
+                        format!(
+                            "failed to render changelog from blueprint {}",
+                            blueprint_path.display()
+                        )
+                    })?
+                } else {
+                    sisho_release_core::changelog::render_page(
+                        next_ver,
+                        &config.changelog.title,
+                        Some(&today),
+                        commits.iter().map(|c| c.message.as_str()),
+                        &tomet_config,
+                    )
+                };
                 updates.push(FileUpdate { path, content });
             }
             updates
@@ -984,6 +1008,143 @@ title = "v{version}"
         assert!(
             changelog.contains("custom templates"),
             "changelog:\n{changelog}"
+        );
+    }
+
+    #[test]
+    fn release_renders_changelog_from_blueprint() {
+        let dir = init_git();
+        setup_sample_project(dir.path());
+        fs::create_dir_all(dir.path().join("tmtroot/changelog")).unwrap();
+        fs::write(
+            dir.path().join("sisho-release.toml"),
+            r#"[changelog]
+blueprint = "tmtroot/changelog/.blueprint.tmt"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("tmtroot/changelog/.blueprint.tmt"),
+            r#"::kind(blueprint)
+::blueprint(changelog)
+::var(
+  version: (type: string)
+  date: (type: string)
+  changes: (type: string, default: "")
+)
+::id(changelog)
+::export(commonmark: true)
+::meta(
+  version: $(var.version)
+  date: $(var.date)
+  source: $(self::path)
+)
+
+=[ $(var.version) ]
+
+Released on $(var.date).
+
+$(var.changes)
+
+==[ Footer ]
+
+Thank you for using this project.
+"#,
+        )
+        .unwrap();
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat(core): add blueprint support");
+        git_commit(&dir, "README.md", "hello2", "fix: handle edge case");
+
+        let release_plan = plan(dir.path(), None).unwrap();
+        assert_eq!(release_plan.next, Some(Version::new(0, 1, 1)));
+        assert!(
+            release_plan
+                .updates
+                .iter()
+                .any(|u| u.path == Path::new("tmtroot/changelog/0.1.1.tmt"))
+        );
+
+        let summary = release(dir.path(), None).unwrap();
+        assert!(
+            summary
+                .updated_paths
+                .contains(&PathBuf::from("tmtroot/changelog/0.1.1.tmt"))
+        );
+
+        let changelog =
+            fs::read_to_string(dir.path().join("tmtroot/changelog/0.1.1.tmt")).unwrap();
+        assert!(
+            !changelog.contains("::kind(blueprint)"),
+            "expected ::kind(blueprint) to be stripped:\n{changelog}"
+        );
+        assert!(
+            changelog.contains("::kind(changelog)"),
+            "expected ::kind(changelog) from ::blueprint(changelog):\n{changelog}"
+        );
+        assert!(
+            changelog.contains("::id(changelog)"),
+            "expected ::id(changelog):\n{changelog}"
+        );
+        assert!(
+            changelog.contains("::export(commonmark: true)"),
+            "expected ::export(commonmark: true):\n{changelog}"
+        );
+        assert!(
+            changelog.contains("version: 0.1.1") || changelog.contains("version: \"0.1.1\""),
+            "expected expanded version in ::meta:\n{changelog}"
+        );
+        assert!(
+            changelog.contains("tmtroot/changelog/0.1.1.tmt"),
+            "expected expanded $(self::path) in ::meta:\n{changelog}"
+        );
+        assert!(
+            changelog.contains("=[0.1.1]"),
+            "expected expanded heading:\n{changelog}"
+        );
+        assert!(
+            changelog.contains("==[Features]") && changelog.contains("add blueprint support"),
+            "expected Features section:\n{changelog}"
+        );
+        assert!(
+            changelog.contains("==[Fixes]") && changelog.contains("handle edge case"),
+            "expected Fixes section:\n{changelog}"
+        );
+        let features_pos = changelog.find("==[Features]").unwrap();
+        let fixes_pos = changelog.find("==[Fixes]").unwrap();
+        let footer_pos = changelog
+            .find("==[Footer]")
+            .expect("expected Footer section");
+        assert!(
+            features_pos < footer_pos && fixes_pos < footer_pos,
+            "expected Features and Fixes before Footer:\n{changelog}"
+        );
+    }
+
+    #[test]
+    fn plan_fails_when_changelog_blueprint_is_missing() {
+        let dir = init_git();
+        setup_sample_project(dir.path());
+        fs::write(
+            dir.path().join("sisho-release.toml"),
+            r#"[changelog]
+blueprint = "tmtroot/changelog/.blueprint.tmt"
+"#,
+        )
+        .unwrap();
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat: trigger release");
+
+        let err = plan(dir.path(), None).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("failed to read changelog blueprint")
+                && msg.contains(".blueprint.tmt"),
+            "expected missing blueprint error, got: {msg}"
         );
     }
 }

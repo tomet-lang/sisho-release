@@ -34,6 +34,9 @@ pub struct ChangelogConfig {
     /// Level-1 heading title template for per-version `.tmt` changelog pages
     /// (defaults to `{version}`).
     pub title: String,
+    /// Optional relative path to a Tomet blueprint `.tmt` file used to instantiate
+    /// per-version changelog pages.
+    pub blueprint: Option<PathBuf>,
 }
 
 impl Default for ChangelogConfig {
@@ -43,6 +46,7 @@ impl Default for ChangelogConfig {
             dir: PathBuf::from(DEFAULT_CHANGELOG_DIR),
             filename: DEFAULT_CHANGELOG_FILENAME.to_string(),
             title: DEFAULT_CHANGELOG_TITLE.to_string(),
+            blueprint: None,
         }
     }
 }
@@ -86,6 +90,7 @@ struct RawChangelogConfig {
     dir: Option<PathBuf>,
     filename: Option<String>,
     title: Option<String>,
+    blueprint: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +110,7 @@ pub enum ConfigError {
     EmptyChangelogDir,
     EmptyChangelogFilename,
     EmptyChangelogTitle,
+    EmptyChangelogBlueprint,
     UnsafePath {
         path: PathBuf,
     },
@@ -134,6 +140,9 @@ impl fmt::Display for ConfigError {
             }
             Self::EmptyChangelogTitle => {
                 write!(f, "changelog.title must not be empty")
+            }
+            Self::EmptyChangelogBlueprint => {
+                write!(f, "changelog.blueprint must not be empty")
             }
             Self::UnsafePath { path } => write!(
                 f,
@@ -167,6 +176,7 @@ impl std::error::Error for ConfigError {
             | Self::EmptyChangelogDir
             | Self::EmptyChangelogFilename
             | Self::EmptyChangelogTitle
+            | Self::EmptyChangelogBlueprint
             | Self::UnsafePath { .. }
             | Self::MissingCaptureGroup { .. } => {
                 None
@@ -243,6 +253,18 @@ impl Config {
                     title
                 }
                 None => DEFAULT_CHANGELOG_TITLE.to_string(),
+            },
+            blueprint: match raw.changelog.blueprint {
+                Some(blueprint) => {
+                    if blueprint.as_os_str().is_empty() {
+                        return Err(ConfigError::EmptyChangelogBlueprint);
+                    }
+                    if !is_safe_relative_path(&blueprint) {
+                        return Err(ConfigError::UnsafePath { path: blueprint });
+                    }
+                    Some(blueprint)
+                }
+                None => None,
             },
         };
 
@@ -461,5 +483,45 @@ unknown = true
 "#;
         let err = Config::from_toml(toml).unwrap_err();
         assert!(matches!(err, ConfigError::Toml(_)));
+    }
+
+    #[test]
+    fn parses_changelog_blueprint() {
+        let toml = r#"
+[changelog]
+blueprint = "tmtroot/changelog/_blueprint.tmt"
+"#;
+        let cfg = Config::from_toml(toml).unwrap();
+        assert_eq!(
+            cfg.changelog.blueprint,
+            Some(PathBuf::from("tmtroot/changelog/_blueprint.tmt"))
+        );
+    }
+
+    #[test]
+    fn rejects_empty_changelog_blueprint() {
+        let toml = r#"
+[changelog]
+blueprint = ""
+"#;
+        let err = Config::from_toml(toml).unwrap_err();
+        assert!(matches!(err, ConfigError::EmptyChangelogBlueprint));
+    }
+
+    #[test]
+    fn rejects_unsafe_changelog_blueprint() {
+        for bad in ["/etc/passwd", "../outside.tmt", "sub/../../outside.tmt"] {
+            let toml = format!(
+                r#"
+[changelog]
+blueprint = "{bad}"
+"#
+            );
+            let err = Config::from_toml(&toml).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::UnsafePath { .. }),
+                "expected UnsafePath for `{bad}`, got {err:?}"
+            );
+        }
     }
 }

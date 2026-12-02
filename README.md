@@ -28,7 +28,8 @@ sisho release [OPTIONS] [VERSION]   # equivalent invocation via sisho
 Optional repository configuration lives in `.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml` (having more than one is an error). See `crates/sisho-release-config/src/lib.rs`:
 
 - `[[version_files]]` -- custom files to update with `path` and a regex `pattern` (requires a capture group).
-- `[changelog]` -- `.tmt` changelog page settings: `enabled` (default `true`), `dir` (default `tmtroot/changelog`), `filename` (default `"{version}.tmt"`), and `title` (default `"{version}"`).
+- `[changelog]` -- `.tmt` changelog page settings: `enabled` (default `true`), `dir` (default `tmtroot/changelog`), `filename` (default `"{version}.tmt"`), `title` (default `"{version}"`), and `blueprint` (optional relative path to a Tomet blueprint `.tmt` file).
+- Blueprint variables (`::var`) -- `version`, `major`, `minor`, `patch`, `date`, `changes` (grouped commit sections), and per-group lists (`breaking`, `features`, `fixes`, `perf`, `other`).
 
 ## Building and Testing
 

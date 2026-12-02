@@ -11,6 +11,7 @@ pub mod changelog;
 pub mod replace;
 pub mod version;
 
+pub use changelog::ChangelogError;
 pub use replace::ReplaceError;
 pub use sisho_release_config::{ChangelogConfig, Config, ConfigError, VersionFile};
 pub use version::{
