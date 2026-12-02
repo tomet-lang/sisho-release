@@ -103,6 +103,13 @@ pub fn check_requested(current: &Version, requested: &Version) -> Result<(), Not
     }
 }
 
+/// Parses a requested version argument, stripping surrounding whitespace and an optional `v` prefix.
+pub fn parse_version_arg(raw: &str) -> Result<Version, semver::Error> {
+    let trimmed = raw.trim();
+    let without_v = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    Version::parse(without_v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +177,15 @@ mod tests {
         assert_eq!(check_requested(&v("0.5.0"), &v("1.0.0")), Ok(()));
         assert!(check_requested(&v("0.5.0"), &v("0.5.0")).is_err());
         assert!(check_requested(&v("0.5.0"), &v("0.4.9")).is_err());
+    }
+
+    #[test]
+    fn parses_version_arg_with_optional_v_prefix() {
+        assert_eq!(parse_version_arg("1.2.3").unwrap(), v("1.2.3"));
+        assert_eq!(parse_version_arg("v1.2.3").unwrap(), v("1.2.3"));
+        assert_eq!(parse_version_arg("  v0.10.0-rc.1  ").unwrap(), v("0.10.0-rc.1"));
+        assert!(parse_version_arg("").is_err());
+        assert!(parse_version_arg("vv1.2.3").is_err());
+        assert!(parse_version_arg("1.2").is_err());
     }
 }

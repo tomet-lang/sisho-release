@@ -6,9 +6,12 @@ rust-version.workspace = true
 license.workspace      = true
 
 [dependencies]
-sisho-release-core = { workspace = true }
-sisho-sdk          = { workspace = true }
-sisho-style        = { workspace = true }
+sisho-release-run = { workspace = true }
+sisho-sdk         = { workspace = true }
+sisho-style       = { workspace = true }
 # --- Crates.io ---
-anyhow             = { workspace = true }
-clap               = { workspace = true }
+anyhow            = { workspace = true }
+clap              = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

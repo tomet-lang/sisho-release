@@ -1,0 +1,588 @@
+//! Release orchestration for `sisho-release` (Layer 2).
+//!
+//! Coordinates configuration loading, repository inspection via `sisho-release-vcs`,
+//! pure version/file planning via `sisho-release-core`, and writing release updates,
+//! commits, and tags back to the repository.
+
+mod files;
+
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use semver::Version;
+use sisho_release_core::FileUpdate;
+use sisho_release_vcs::{self as vcs, RepoStatus, Vcs, VcsKind};
+
+/// Where the baseline current version was read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CurrentSource {
+    Tag(String),
+    CargoToml,
+}
+
+/// Planned release summary produced from the repository state and commits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleasePlan {
+    pub vcs: VcsKind,
+    pub status: RepoStatus,
+    pub current: Option<(Version, CurrentSource)>,
+    pub commit_count: usize,
+    pub next: Option<Version>,
+    pub updates: Vec<FileUpdate>,
+}
+
+impl fmt::Display for ReleasePlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "vcs: {}", self.vcs)?;
+        match &self.status {
+            RepoStatus::Clean => writeln!(f, "status: clean")?,
+            RepoStatus::Dirty(reason) => writeln!(f, "status: dirty ({reason})")?,
+        }
+        match &self.current {
+            Some((ver, CurrentSource::Tag(tag))) => writeln!(f, "current: {ver} (tag {tag})")?,
+            Some((ver, CurrentSource::CargoToml)) => {
+                writeln!(f, "current: {ver} (from Cargo.toml; no v* tag)")?;
+            }
+            None => writeln!(f, "current: none (no v* tag)")?,
+        }
+        writeln!(f, "commits: {}", self.commit_count)?;
+        match &self.next {
+            Some(next) => {
+                write!(f, "next: {next}")?;
+                if self.updates.is_empty() {
+                    write!(f, "\nupdates: none")
+                } else {
+                    write!(f, "\nupdates:")?;
+                    for update in &self.updates {
+                        write!(f, "\n  {}", update.path.display())?;
+                    }
+                    Ok(())
+                }
+            }
+            None => write!(f, "next: none (no commits require a release)"),
+        }
+    }
+}
+
+/// Summary of a completed release execution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseSummary {
+    pub tag: String,
+    pub commit_message: String,
+    pub updated_paths: Vec<PathBuf>,
+}
+
+impl fmt::Display for ReleaseSummary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "released {}", self.tag)?;
+        writeln!(f, "commit: {}", self.commit_message)?;
+        writeln!(f, "tag: {}", self.tag)?;
+        if self.updated_paths.is_empty() {
+            write!(f, "updates: none")
+        } else {
+            write!(f, "updates:")?;
+            for path in &self.updated_paths {
+                write!(f, "\n  {}", path.display())?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Plans a release for the repository at `path` without modifying it.
+pub fn plan(path: &Path, requested_version: Option<&str>) -> Result<ReleasePlan> {
+    let repo = vcs::open(path)?;
+    plan_with_repo(repo.as_ref(), requested_version)
+}
+
+/// Plans and executes a release for the repository at `path`.
+pub fn release(path: &Path, requested_version: Option<&str>) -> Result<ReleaseSummary> {
+    let repo = vcs::open(path)?;
+    let plan = plan_with_repo(repo.as_ref(), requested_version)?;
+    execute_release(repo.as_ref(), &plan)
+}
+
+/// Plans a release against an already-opened repository handle.
+pub fn plan_with_repo(repo: &dyn Vcs, requested_version: Option<&str>) -> Result<ReleasePlan> {
+    let config = files::load_config(repo.root())?;
+    let status = repo.status()?;
+    let latest_tag = repo.latest_version_tag()?;
+    let commits = repo.commits_since(latest_tag.as_ref())?;
+
+    let current = match &latest_tag {
+        Some(tag) => Some((tag.version.clone(), CurrentSource::Tag(tag.name.clone()))),
+        None if requested_version.is_none() => {
+            files::read_cargo_version(repo.root())?.map(|v| (v, CurrentSource::CargoToml))
+        }
+        None => None,
+    };
+
+    let next = if let Some(raw_req) = requested_version {
+        let requested = sisho_release_core::parse_version_arg(raw_req)
+            .with_context(|| format!("invalid version `{raw_req}`"))?;
+        if let Some((cur, _)) = &current {
+            sisho_release_core::check_requested(cur, &requested)?;
+        }
+        Some(requested)
+    } else {
+        let baseline = current
+            .as_ref()
+            .map(|(v, _)| v.clone())
+            .unwrap_or_else(|| Version::new(0, 0, 0));
+        sisho_release_core::next_version(&baseline, commits.iter().map(|c| c.message.as_str()))
+    };
+
+    let updates = match &next {
+        Some(next_ver) => files::plan_file_updates(repo.root(), &config, next_ver)?,
+        None => Vec::new(),
+    };
+
+    Ok(ReleasePlan {
+        vcs: repo.kind(),
+        status,
+        current,
+        commit_count: commits.len(),
+        next,
+        updates,
+    })
+}
+
+/// Executes a previously computed [`ReleasePlan`] against `repo`.
+pub fn execute_release(repo: &dyn Vcs, release_plan: &ReleasePlan) -> Result<ReleaseSummary> {
+    if let RepoStatus::Dirty(reason) = &release_plan.status {
+        bail!("cannot release: {reason}");
+    }
+
+    let Some(next) = &release_plan.next else {
+        bail!("nothing to release: no commits since the last release require a version bump");
+    };
+
+    let tag_name = format!("v{next}");
+    if repo.tag_exists(&tag_name)? {
+        bail!("cannot release: tag `{tag_name}` already exists");
+    }
+
+    for update in &release_plan.updates {
+        let dest = repo.root().join(&update.path);
+        fs::write(&dest, &update.content)
+            .with_context(|| format!("failed to write {}", dest.display()))?;
+    }
+
+    let commit_message = format!("chore(release): {tag_name}");
+    let updated_paths: Vec<PathBuf> = release_plan
+        .updates
+        .iter()
+        .map(|u| u.path.clone())
+        .collect();
+    repo.commit_and_tag(&commit_message, &tag_name, &updated_paths)?;
+
+    Ok(ReleaseSummary {
+        tag: tag_name,
+        commit_message,
+        updated_paths,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn run_cmd(dir: &Path, program: &str, args: &[&str]) {
+        let out = Command::new(program)
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "`{program} {args:?}` failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn init_git() -> TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        run_cmd(dir.path(), "git", &["init", "-b", "main"]);
+        run_cmd(dir.path(), "git", &["config", "user.name", "Test"]);
+        run_cmd(dir.path(), "git", &["config", "user.email", "test@example.com"]);
+        dir
+    }
+
+    fn git_commit(dir: &Path, file: &str, content: &str, msg: &str) {
+        fs::write(dir.join(file), content).unwrap();
+        run_cmd(dir, "git", &["add", file]);
+        run_cmd(dir, "git", &["commit", "-m", msg]);
+    }
+
+    fn init_jj() -> TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        run_cmd(dir.path(), "jj", &["git", "init", "--no-pager"]);
+        run_cmd(
+            dir.path(),
+            "jj",
+            &["config", "set", "--repo", "--no-pager", "user.name", "Test"],
+        );
+        run_cmd(
+            dir.path(),
+            "jj",
+            &[
+                "config",
+                "set",
+                "--repo",
+                "--no-pager",
+                "user.email",
+                "test@example.com",
+            ],
+        );
+        dir
+    }
+
+    fn setup_sample_project(dir: &Path) {
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("Cargo.lock"),
+            "version = 4\n\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("package.json"),
+            "{\n  \"name\": \"demo\",\n  \"version\": \"0.1.0\"\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("sisho-release.toml"),
+            r#"[[version_files]]
+path = "package.json"
+pattern = '"version":\s*"(?<version>[^"]+)"'
+"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn plan_release_from_tag_with_breaking_change_footer() {
+        let dir = init_git();
+        git_commit(dir.path(), "a.txt", "1", "feat: init");
+        run_cmd(dir.path(), "git", &["tag", "v1.0.0"]);
+        git_commit(
+            dir.path(),
+            "b.txt",
+            "2",
+            "refactor: rewrite core\n\nBREAKING CHANGE: removed old API",
+        );
+
+        let release_plan = plan(dir.path(), None).unwrap();
+        assert_eq!(release_plan.vcs, VcsKind::Git);
+        assert!(release_plan.status.is_clean());
+        assert_eq!(
+            release_plan.current,
+            Some((Version::new(1, 0, 0), CurrentSource::Tag("v1.0.0".into())))
+        );
+        assert_eq!(release_plan.commit_count, 1);
+        assert_eq!(release_plan.next, Some(Version::new(2, 0, 0)));
+    }
+
+    #[test]
+    fn plan_release_explicit_version_validation() {
+        let dir = init_git();
+        git_commit(dir.path(), "a.txt", "1", "feat: init");
+        run_cmd(dir.path(), "git", &["tag", "v0.5.0"]);
+
+        let ok_plan = plan(dir.path(), Some("v0.6.0")).unwrap();
+        assert_eq!(ok_plan.next, Some(Version::new(0, 6, 0)));
+
+        let err = plan(dir.path(), Some("0.5.0")).unwrap_err();
+        assert!(err.to_string().contains("not newer"));
+    }
+
+    #[test]
+    fn plan_release_without_tags_uses_cargo_toml_or_zero_baseline() {
+        let dir = init_git();
+        git_commit(
+            dir.path(),
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nversion = \"0.2.0\"\n",
+            "feat: add feature",
+        );
+
+        let release_plan = plan(dir.path(), None).unwrap();
+        assert_eq!(
+            release_plan.current,
+            Some((Version::new(0, 2, 0), CurrentSource::CargoToml))
+        );
+        // 0.x rule: feat bumps patch (0.2.0 -> 0.2.1).
+        assert_eq!(release_plan.next, Some(Version::new(0, 2, 1)));
+
+        // Explicit version on an untagged repo is allowed even if equal to Cargo.toml.
+        let initial = plan(dir.path(), Some("0.2.0")).unwrap();
+        assert_eq!(initial.current, None);
+        assert_eq!(initial.next, Some(Version::new(0, 2, 0)));
+        // Cargo.toml already has 0.2.0, so no file updates are needed.
+        assert!(initial.updates.is_empty());
+    }
+
+    #[test]
+    fn plan_release_plans_workspace_cargo_lock_and_version_files() {
+        let dir = init_git();
+        fs::create_dir_all(dir.path().join("crates/core-lib")).unwrap();
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            r#"[workspace]
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+
+[workspace.dependencies]
+core-lib = { path = "crates/core-lib", version = "0.1.0" }
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("crates/core-lib/Cargo.toml"),
+            "[package]\nname = \"core-lib\"\nversion.workspace = true\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("Cargo.lock"),
+            r#"version = 4
+
+[[package]]
+name = "core-lib"
+version = "0.1.0"
+
+[[package]]
+name = "serde"
+version = "1.0.200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            "{\n  \"name\": \"demo\",\n  \"version\": \"0.1.0\"\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sisho-release.toml"),
+            r#"[[version_files]]
+path = "package.json"
+pattern = '"version":\s*"(?<version>[^"]+)"'
+"#,
+        )
+        .unwrap();
+        run_cmd(dir.path(), "git", &["add", "."]);
+        run_cmd(dir.path(), "git", &["commit", "-m", "chore: init"]);
+        run_cmd(dir.path(), "git", &["tag", "v0.1.0"]);
+        git_commit(dir.path(), "README.md", "hello", "feat: add widget");
+
+        let release_plan = plan(dir.path(), None).unwrap();
+        assert_eq!(release_plan.next, Some(Version::new(0, 1, 1)));
+
+        let paths: Vec<PathBuf> = release_plan.updates.iter().map(|u| u.path.clone()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("Cargo.toml"),
+                PathBuf::from("Cargo.lock"),
+                PathBuf::from("package.json"),
+            ]
+        );
+        assert!(release_plan.updates[0].content.contains("version = \"0.1.1\""));
+        assert!(release_plan.updates[1].content.contains("version = \"0.1.1\""));
+        assert!(release_plan.updates[1].content.contains("version = \"1.0.200\""));
+        assert!(release_plan.updates[2].content.contains("\"version\": \"0.1.1\""));
+    }
+
+    #[test]
+    fn execute_release_git_updates_files_commits_and_tags() {
+        let dir = init_git();
+        setup_sample_project(dir.path());
+        run_cmd(dir.path(), "git", &["add", "."]);
+        run_cmd(dir.path(), "git", &["commit", "-m", "chore: init"]);
+        run_cmd(dir.path(), "git", &["tag", "v0.1.0"]);
+        git_commit(dir.path(), "README.md", "hello", "feat: add widget");
+
+        let repo = vcs::open(dir.path()).unwrap();
+        let release_plan = plan_with_repo(repo.as_ref(), None).unwrap();
+        let summary = execute_release(repo.as_ref(), &release_plan).unwrap();
+
+        assert_eq!(summary.tag, "v0.1.1");
+        assert_eq!(summary.commit_message, "chore(release): v0.1.1");
+        assert_eq!(
+            summary.updated_paths,
+            vec![
+                PathBuf::from("Cargo.toml"),
+                PathBuf::from("Cargo.lock"),
+                PathBuf::from("package.json"),
+            ]
+        );
+
+        assert!(fs::read_to_string(dir.path().join("Cargo.toml"))
+            .unwrap()
+            .contains("version = \"0.1.1\""));
+        assert!(fs::read_to_string(dir.path().join("Cargo.lock"))
+            .unwrap()
+            .contains("version = \"0.1.1\""));
+        assert!(fs::read_to_string(dir.path().join("package.json"))
+            .unwrap()
+            .contains("\"version\": \"0.1.1\""));
+
+        assert!(repo.status().unwrap().is_clean());
+        let head_msg = Command::new("git")
+            .args(["log", "-1", "--format=%s"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&head_msg.stdout).trim(),
+            "chore(release): v0.1.1"
+        );
+        let head_sha = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let tag_sha = Command::new("git")
+            .args(["rev-parse", "v0.1.1"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(head_sha.stdout, tag_sha.stdout);
+
+        let next_plan = plan(dir.path(), None).unwrap();
+        assert_eq!(next_plan.commit_count, 0);
+        assert_eq!(next_plan.next, None);
+    }
+
+    #[test]
+    fn execute_release_jj_updates_files_commits_and_tags() {
+        let dir = init_jj();
+        setup_sample_project(dir.path());
+        run_cmd(dir.path(), "jj", &["commit", "--no-pager", "-m", "chore: init"]);
+        run_cmd(
+            dir.path(),
+            "jj",
+            &["tag", "set", "--no-pager", "v0.1.0", "-r", "@-"],
+        );
+        fs::write(dir.path().join("README.md"), "hello").unwrap();
+        run_cmd(
+            dir.path(),
+            "jj",
+            &["commit", "--no-pager", "-m", "feat: add widget"],
+        );
+
+        let repo = vcs::open(dir.path()).unwrap();
+        let release_plan = plan_with_repo(repo.as_ref(), None).unwrap();
+        let summary = execute_release(repo.as_ref(), &release_plan).unwrap();
+
+        assert_eq!(summary.tag, "v0.1.1");
+        assert_eq!(summary.commit_message, "chore(release): v0.1.1");
+        assert_eq!(
+            summary.updated_paths,
+            vec![
+                PathBuf::from("Cargo.toml"),
+                PathBuf::from("Cargo.lock"),
+                PathBuf::from("package.json"),
+            ]
+        );
+
+        assert!(fs::read_to_string(dir.path().join("Cargo.toml"))
+            .unwrap()
+            .contains("version = \"0.1.1\""));
+        assert!(fs::read_to_string(dir.path().join("Cargo.lock"))
+            .unwrap()
+            .contains("version = \"0.1.1\""));
+        assert!(fs::read_to_string(dir.path().join("package.json"))
+            .unwrap()
+            .contains("\"version\": \"0.1.1\""));
+
+        assert!(repo.status().unwrap().is_clean());
+        let tag = repo.latest_version_tag().unwrap().unwrap();
+        assert_eq!(tag.name, "v0.1.1");
+
+        let parent_desc = Command::new("jj")
+            .args([
+                "log",
+                "--no-pager",
+                "--no-graph",
+                "-r",
+                "@-",
+                "-T",
+                "description",
+            ])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&parent_desc.stdout).trim(),
+            "chore(release): v0.1.1"
+        );
+
+        let next_plan = plan(dir.path(), None).unwrap();
+        assert_eq!(next_plan.commit_count, 0);
+        assert_eq!(next_plan.next, None);
+    }
+
+    #[test]
+    fn execute_release_refuses_dirty_repo_without_touching_files() {
+        let dir = init_git();
+        setup_sample_project(dir.path());
+        run_cmd(dir.path(), "git", &["add", "."]);
+        run_cmd(dir.path(), "git", &["commit", "-m", "chore: init"]);
+        run_cmd(dir.path(), "git", &["tag", "v0.1.0"]);
+        git_commit(dir.path(), "README.md", "hello", "feat: add widget");
+
+        // Dirty working tree.
+        fs::write(dir.path().join("scratch.txt"), "wip").unwrap();
+
+        let repo = vcs::open(dir.path()).unwrap();
+        let release_plan = plan_with_repo(repo.as_ref(), None).unwrap();
+        let err = execute_release(repo.as_ref(), &release_plan).unwrap_err();
+        assert!(err.to_string().contains("cannot release"));
+
+        // Version files must remain untouched.
+        assert!(fs::read_to_string(dir.path().join("Cargo.toml"))
+            .unwrap()
+            .contains("version = \"0.1.0\""));
+        assert!(!repo.tag_exists("v0.1.1").unwrap());
+    }
+
+    #[test]
+    fn execute_release_refuses_existing_tag_without_touching_files() {
+        let dir = init_git();
+        setup_sample_project(dir.path());
+        run_cmd(dir.path(), "git", &["add", "."]);
+        run_cmd(dir.path(), "git", &["commit", "-m", "chore: init"]);
+        run_cmd(dir.path(), "git", &["tag", "v0.1.0"]);
+
+        // Create an unmerged branch with tag v0.2.0 so v0.2.0 exists in the repo
+        // even though latest_version_tag() on main is still v0.1.0.
+        run_cmd(dir.path(), "git", &["checkout", "-b", "side"]);
+        git_commit(dir.path(), "side.txt", "side", "feat: side");
+        run_cmd(dir.path(), "git", &["tag", "v0.2.0"]);
+        run_cmd(dir.path(), "git", &["checkout", "main"]);
+        git_commit(dir.path(), "README.md", "hello", "feat: main feature");
+
+        let repo = vcs::open(dir.path()).unwrap();
+        let release_plan = plan_with_repo(repo.as_ref(), Some("0.2.0")).unwrap();
+        let err = execute_release(repo.as_ref(), &release_plan).unwrap_err();
+        assert!(err.to_string().contains("already exists"));
+
+        assert!(fs::read_to_string(dir.path().join("Cargo.toml"))
+            .unwrap()
+            .contains("version = \"0.1.0\""));
+    }
+}

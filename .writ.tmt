@@ -14,8 +14,10 @@ does not relax the rule to fit the change it wanted to make.
   guard: (twrit: layers)
 
   layers: (
-    1: ("app")
-    0: ("crates/sisho-release-core")
+    3: ("app")
+    2: ("crates/sisho-release-run")
+    1: ("crates/sisho-release-core")
+    0: ("crates/sisho-release-config", "crates/sisho-release-vcs")
   )
 }
 

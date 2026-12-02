@@ -1,0 +1,17 @@
+[package]
+name                   = "sisho-release-run"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+
+[dependencies]
+sisho-release-config = { workspace = true }
+sisho-release-core   = { workspace = true }
+sisho-release-vcs    = { workspace = true }
+# --- Crates.io ---
+anyhow               = { workspace = true }
+semver               = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

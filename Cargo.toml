@@ -2,7 +2,10 @@
 resolver = "3"
 members = [
   "app",
+  "crates/sisho-release-config",
   "crates/sisho-release-core",
+  "crates/sisho-release-run",
+  "crates/sisho-release-vcs",
 ]
 default-members = ["app"]
 
@@ -13,7 +16,10 @@ rust-version = "1.85"
 license      = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-sisho-release-core = { path = "crates/sisho-release-core" }
+sisho-release-config = { path = "crates/sisho-release-config" }
+sisho-release-core   = { path = "crates/sisho-release-core" }
+sisho-release-run    = { path = "crates/sisho-release-run" }
+sisho-release-vcs    = { path = "crates/sisho-release-vcs" }
 #--- Sisho ---
 sisho-sdk   = { git = "https://github.com/tomet-lang/sisho.git" }
 sisho-style = { git = "https://github.com/tomet-lang/sisho-ui.git", features = ["clap"] }
@@ -21,7 +27,13 @@ sisho-style = { git = "https://github.com/tomet-lang/sisho-ui.git", features = [
 anyhow         = "1"
 clap           = { version = "4.6", features = ["derive"] }
 git-cliff-core = { version = "2.14", default-features = false }
+regex          = "1"
 semver         = "1"
+serde          = { version = "1", features = ["derive"] }
+serde_json     = "1"
+tempfile       = "3"
+toml           = "1"
+toml_edit      = "0.25"
 
 [profile.release]
 opt-level     = 3

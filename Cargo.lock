@@ -1712,9 +1712,19 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "sisho-release-core",
+ "sisho-release-run",
  "sisho-sdk",
  "sisho-style",
+ "tempfile",
+]
+
+[[package]]
+name = "sisho-release-config"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -1722,7 +1732,33 @@ name = "sisho-release-core"
 version = "0.1.0"
 dependencies = [
  "git-cliff-core",
+ "regex",
  "semver",
+ "sisho-release-config",
+ "toml_edit",
+]
+
+[[package]]
+name = "sisho-release-run"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "semver",
+ "sisho-release-config",
+ "sisho-release-core",
+ "sisho-release-vcs",
+ "tempfile",
+]
+
+[[package]]
+name = "sisho-release-vcs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1999,10 +2035,12 @@ version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
+ "indexmap",
  "serde_core",
  "serde_spanned",
  "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.5",
 ]
 
@@ -2022,6 +2060,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "toml_edit"
+version = "0.25.21+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+dependencies = [
+ "indexmap",
+ "toml_datetime 1.1.3+spec-1.1.0",
+ "toml_parser",
+ "toml_writer",
+ "winnow 1.0.5",
 ]
 
 [[package]]

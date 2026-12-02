@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace      = true
 
 [dependencies]
+sisho-release-config = { workspace = true }
 # --- Crates.io ---
 git-cliff-core = { workspace = true }
+regex          = { workspace = true }
 semver         = { workspace = true }
+toml_edit      = { workspace = true }

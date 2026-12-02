@@ -1,16 +1,14 @@
-//! CLI entrypoint for `sisho-release`.
+//! CLI entrypoint for `sisho-release` (Layer 3).
 
 mod cli;
 
 use std::process::ExitCode;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use clap::Parser;
 use sisho_sdk::ExtensionInfo;
 
 use cli::Cli;
-// The planning engine; wired in as the release steps land.
-use sisho_release_core as _;
 
 fn main() -> ExitCode {
     match run() {
@@ -34,5 +32,12 @@ fn run() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
-    bail!("not implemented yet")
+    if cli.dry_run {
+        let plan = sisho_release_run::plan(&cli.path, cli.release_version.as_deref())?;
+        println!("{plan}");
+    } else {
+        let summary = sisho_release_run::release(&cli.path, cli.release_version.as_deref())?;
+        println!("{summary}");
+    }
+    Ok(ExitCode::SUCCESS)
 }
