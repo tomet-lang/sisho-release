@@ -1,6 +1,6 @@
 //! Per-version changelog `.tmt` page generation.
 //!
-//! Each release gets its own `.tmt` document (e.g., `tmtroot/changelog/v0.2.0.tmt`) rather than
+//! Each release gets its own `.tmt` document (e.g., `tmtroot/changelog/0.2.0.tmt`) rather than
 //! appending to a single monolithic `CHANGELOG.md`. An index over all releases is left to Tomet
 //! itself.
 //!
@@ -138,14 +138,25 @@ pub fn group_commits<'a>(messages: impl IntoIterator<Item = &'a str>) -> Grouped
     grouped
 }
 
+/// Expands `{version}`, `{major}`, `{minor}`, and `{patch}` placeholders in `template`.
+pub fn format_template(template: &str, version: &Version) -> String {
+    template
+        .replace("{version}", &version.to_string())
+        .replace("{major}", &version.major.to_string())
+        .replace("{minor}", &version.minor.to_string())
+        .replace("{patch}", &version.patch.to_string())
+}
+
 /// Builds a [`tomet_ast::File`] for a release changelog page.
 ///
-/// The generated document has a level-1 heading `=[v{version}]`, an optional release date
+/// The generated document has a level-1 heading formatted from `title_template` via
+/// [`format_template`] (e.g., `=[0.2.0]` for `{version}`), an optional release date
 /// paragraph when `release_date` is `Some` and non-empty, and level-2 subsections
 /// (`==[Breaking Changes]`, `==[Features]`, `==[Fixes]`, `==[Performance]`, `==[Other]`)
 /// for each non-empty group.
 pub fn build_document<'a>(
     version: &Version,
+    title_template: &str,
     release_date: Option<&str>,
     messages: impl IntoIterator<Item = &'a str>,
 ) -> File {
@@ -178,11 +189,8 @@ pub fn build_document<'a>(
         root_blocks.push(Block::Section(section));
     }
 
-    let mut root = Section::new(
-        1,
-        vec![Inline::Text(Text::from(format!("v{version}")))],
-        Span::dummy(),
-    );
+    let title = sanitize_text(&format_template(title_template, version));
+    let mut root = Section::new(1, vec![Inline::Text(Text::from(title))], Span::dummy());
     root.blocks = root_blocks;
 
     File::new(Vec::new(), vec![Block::Section(root)], Span::dummy())
@@ -192,17 +200,18 @@ pub fn build_document<'a>(
 /// [`tomet_printer::document_to_tm_with_config`].
 pub fn render_page<'a>(
     version: &Version,
+    title_template: &str,
     release_date: Option<&str>,
     messages: impl IntoIterator<Item = &'a str>,
     config: &tomet_config::Config,
 ) -> String {
-    let doc = build_document(version, release_date, messages);
+    let doc = build_document(version, title_template, release_date, messages);
     tomet_printer::document_to_tm_with_config(&doc, config)
 }
 
 /// Returns the relative path for a version's changelog `.tmt` page inside `dir`.
-pub fn page_path(dir: &Path, version: &Version) -> PathBuf {
-    dir.join(format!("v{version}.tmt"))
+pub fn page_path(dir: &Path, filename_template: &str, version: &Version) -> PathBuf {
+    dir.join(format_template(filename_template, version))
 }
 
 fn entry_to_list_item(entry: &ChangelogEntry) -> ListItem {
@@ -319,6 +328,7 @@ mod tests {
     fn renders_sections_date_and_round_trips_through_parser() {
         let rendered = render_page(
             &ver("0.2.0"),
+            "{version}",
             Some("2026-12-02"),
             [
                 "feat(core)!: rename config key",
@@ -329,7 +339,7 @@ mod tests {
             &tomet_config::Config::default(),
         );
 
-        assert!(rendered.contains("=[v0.2.0]"));
+        assert!(rendered.contains("=[0.2.0]"));
         assert!(rendered.contains("Released on 2026-12-02."));
         assert!(rendered.contains("==[Breaking Changes]"));
         assert!(rendered.contains("==[Features]"));
@@ -348,11 +358,12 @@ mod tests {
     fn omits_empty_sections_and_handles_no_commits() {
         let rendered = render_page(
             &ver("0.1.1"),
+            "{version}",
             None,
             ["chore(release): v0.1.0", "noise"],
             &tomet_config::Config::default(),
         );
-        assert!(rendered.contains("=[v0.1.1]"));
+        assert!(rendered.contains("=[0.1.1]"));
         assert!(!rendered.contains("Released on"));
         assert!(!rendered.contains("==["));
 
@@ -370,6 +381,7 @@ mod tests {
 
         let rendered = render_page(
             &ver("1.0.0"),
+            "{version}",
             Some("2026-12-02"),
             tricky,
             &tomet_config::Config::default(),
@@ -390,20 +402,55 @@ mod tests {
 
         let rendered = render_page(
             &ver("0.2.0"),
+            "{version}",
             Some("2026-12-02"),
             ["feat(core): add config"],
             &config,
         );
 
-        assert!(rendered.contains("=[ v0.2.0 ]\n\nReleased on 2026-12-02."));
+        assert!(rendered.contains("=[ 0.2.0 ]\n\nReleased on 2026-12-02."));
         assert!(rendered.contains("\n\n==[ Features ]\n\n- "));
+    }
+
+    #[test]
+    fn formats_version_templates() {
+        let v = ver("1.2.3");
+        assert_eq!(format_template("{version}.tmt", &v), "1.2.3.tmt");
+        assert_eq!(
+            format_template("{major}.{minor}/{version}.tmt", &v),
+            "1.2/1.2.3.tmt"
+        );
+        assert_eq!(
+            format_template("v{major}.{minor}.{patch}", &v),
+            "v1.2.3"
+        );
+    }
+
+    #[test]
+    fn renders_custom_title_template() {
+        let rendered = render_page(
+            &ver("0.2.0"),
+            "v{version}",
+            None,
+            ["feat: initial release"],
+            &tomet_config::Config::default(),
+        );
+        assert!(rendered.contains("=[v0.2.0]"));
     }
 
     #[test]
     fn computes_page_path() {
         assert_eq!(
-            page_path(Path::new("tmtroot/changelog"), &ver("0.2.0")),
-            PathBuf::from("tmtroot/changelog/v0.2.0.tmt")
+            page_path(Path::new("tmtroot/changelog"), "{version}.tmt", &ver("0.2.0")),
+            PathBuf::from("tmtroot/changelog/0.2.0.tmt")
+        );
+        assert_eq!(
+            page_path(
+                Path::new("tmtroot/changelog"),
+                "{major}.{minor}/{version}.tmt",
+                &ver("0.2.0")
+            ),
+            PathBuf::from("tmtroot/changelog/0.2/0.2.0.tmt")
         );
     }
 }

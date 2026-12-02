@@ -142,12 +142,16 @@ pub fn plan_with_repo(repo: &dyn Vcs, requested_version: Option<&str>) -> Result
                 let tomet_config = load_tomet_config(repo.root(), &config.changelog.dir);
                 let content = sisho_release_core::changelog::render_page(
                     next_ver,
+                    &config.changelog.title,
                     Some(&today),
                     commits.iter().map(|c| c.message.as_str()),
                     &tomet_config,
                 );
-                let path =
-                    sisho_release_core::changelog::page_path(&config.changelog.dir, next_ver);
+                let path = sisho_release_core::changelog::page_path(
+                    &config.changelog.dir,
+                    &config.changelog.filename,
+                    next_ver,
+                );
                 updates.push(FileUpdate { path, content });
             }
             updates
@@ -443,7 +447,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         assert_eq!(initial.next, Some(Version::new(0, 2, 0)));
         // Cargo.toml already has 0.2.0, so only the changelog page is planned.
         let paths: Vec<PathBuf> = initial.updates.iter().map(|u| u.path.clone()).collect();
-        assert_eq!(paths, vec![PathBuf::from("tmtroot/changelog/v0.2.0.tmt")]);
+        assert_eq!(paths, vec![PathBuf::from("tmtroot/changelog/0.2.0.tmt")]);
     }
 
     #[test]
@@ -515,7 +519,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
                 PathBuf::from("Cargo.toml"),
                 PathBuf::from("Cargo.lock"),
                 PathBuf::from("package.json"),
-                PathBuf::from("tmtroot/changelog/v0.1.1.tmt"),
+                PathBuf::from("tmtroot/changelog/0.1.1.tmt"),
             ]
         );
         assert!(
@@ -561,7 +565,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
                 PathBuf::from("Cargo.toml"),
                 PathBuf::from("Cargo.lock"),
                 PathBuf::from("package.json"),
-                PathBuf::from("tmtroot/changelog/v0.1.1.tmt"),
+                PathBuf::from("tmtroot/changelog/0.1.1.tmt"),
             ]
         );
 
@@ -588,11 +592,11 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         assert!(
             head_files_text
                 .lines()
-                .any(|line| line.trim() == "tmtroot/changelog/v0.1.1.tmt"),
+                .any(|line| line.trim() == "tmtroot/changelog/0.1.1.tmt"),
             "expected changelog in git commit, got:\n{head_files_text}"
         );
-        let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/v0.1.1.tmt")).unwrap();
-        assert!(changelog.contains("=[v0.1.1]"), "changelog:\n{changelog}");
+        let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/0.1.1.tmt")).unwrap();
+        assert!(changelog.contains("=[0.1.1]"), "changelog:\n{changelog}");
         assert!(
             changelog.contains("==[Features]"),
             "changelog:\n{changelog}"
@@ -628,7 +632,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
                 PathBuf::from("Cargo.toml"),
                 PathBuf::from("Cargo.lock"),
                 PathBuf::from("package.json"),
-                PathBuf::from("tmtroot/changelog/v0.1.1.tmt"),
+                PathBuf::from("tmtroot/changelog/0.1.1.tmt"),
             ]
         );
 
@@ -668,11 +672,11 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         let jj_diff_text =
             dir.run_cmd_stdout("jj", &["diff", "--no-pager", "--summary", "-r", "@-"]);
         assert!(
-            jj_diff_text.contains("tmtroot/changelog/v0.1.1.tmt"),
+            jj_diff_text.contains("tmtroot/changelog/0.1.1.tmt"),
             "expected changelog in jj commit, got:\n{jj_diff_text}"
         );
-        let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/v0.1.1.tmt")).unwrap();
-        assert!(changelog.contains("=[v0.1.1]"), "changelog:\n{changelog}");
+        let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/0.1.1.tmt")).unwrap();
+        assert!(changelog.contains("=[0.1.1]"), "changelog:\n{changelog}");
         assert!(
             changelog.contains("==[Features]"),
             "changelog:\n{changelog}"
@@ -773,7 +777,7 @@ enabled = false
         );
 
         let summary = execute_release(repo.as_ref(), &release_plan).unwrap();
-        assert!(!dir.path().join("tmtroot/changelog/v0.1.1.tmt").exists());
+        assert!(!dir.path().join("tmtroot/changelog/0.1.1.tmt").exists());
         assert_eq!(
             summary.updated_paths,
             vec![PathBuf::from("Cargo.toml"), PathBuf::from("Cargo.lock")]
@@ -802,17 +806,17 @@ dir = "changelogs"
             release_plan
                 .updates
                 .iter()
-                .any(|u| u.path == Path::new("changelogs/v0.1.1.tmt"))
+                .any(|u| u.path == Path::new("changelogs/0.1.1.tmt"))
         );
 
         let summary = execute_release(repo.as_ref(), &release_plan).unwrap();
         assert!(
             summary
                 .updated_paths
-                .contains(&PathBuf::from("changelogs/v0.1.1.tmt"))
+                .contains(&PathBuf::from("changelogs/0.1.1.tmt"))
         );
-        assert!(dir.path().join("changelogs/v0.1.1.tmt").is_file());
-        assert!(!dir.path().join("tmtroot/changelog/v0.1.1.tmt").exists());
+        assert!(dir.path().join("changelogs/0.1.1.tmt").is_file());
+        assert!(!dir.path().join("tmtroot/changelog/0.1.1.tmt").exists());
     }
 
     #[test]
@@ -833,9 +837,9 @@ dir = "changelogs"
         assert!(
             summary
                 .updated_paths
-                .contains(&PathBuf::from("tmtroot/changelog/v0.1.1.tmt"))
+                .contains(&PathBuf::from("tmtroot/changelog/0.1.1.tmt"))
         );
-        let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/v0.1.1.tmt")).unwrap();
+        let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/0.1.1.tmt")).unwrap();
         assert!(changelog.contains("==[Fixes]"), "changelog:\n{changelog}");
         assert!(
             changelog.contains("@strong[parser]:")
@@ -865,12 +869,12 @@ dir = "changelogs"
         assert!(
             summary
                 .updated_paths
-                .contains(&PathBuf::from("tmtroot/changelog/v0.2.0.tmt"))
+                .contains(&PathBuf::from("tmtroot/changelog/0.2.0.tmt"))
         );
 
-        let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/v0.2.0.tmt")).unwrap();
+        let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/0.2.0.tmt")).unwrap();
         assert!(
-            changelog.contains("=[ v0.2.0 ]\n\nReleased on "),
+            changelog.contains("=[ 0.2.0 ]\n\nReleased on "),
             "expected padded h1 with blank line after in changelog:\n{changelog}"
         );
         assert!(
@@ -901,16 +905,16 @@ dir = "changelogs"
             release_plan
                 .updates
                 .iter()
-                .any(|u| u.path == Path::new("notes/releases/v0.1.1.tmt"))
+                .any(|u| u.path == Path::new("notes/releases/0.1.1.tmt"))
         );
 
         let summary = release(dir.path(), None).unwrap();
         assert!(
             summary
                 .updated_paths
-                .contains(&PathBuf::from("notes/releases/v0.1.1.tmt"))
+                .contains(&PathBuf::from("notes/releases/0.1.1.tmt"))
         );
-        assert!(dir.path().join("notes/releases/v0.1.1.tmt").is_file());
+        assert!(dir.path().join("notes/releases/0.1.1.tmt").is_file());
     }
 
     #[test]
@@ -935,5 +939,51 @@ dir = "changelogs"
                 "expected ambiguity error mentioning both paths, got: {msg}"
             );
         }
+    }
+
+    #[test]
+    fn changelog_custom_filename_and_title_templates() {
+        let dir = init_git();
+        setup_sample_project(dir.path());
+        fs::write(
+            dir.path().join("sisho-release.toml"),
+            r#"[changelog]
+filename = "{major}.{minor}/{version}.tmt"
+title = "v{version}"
+"#,
+        )
+        .unwrap();
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat!: custom templates");
+
+        let release_plan = plan(dir.path(), None).unwrap();
+        assert_eq!(release_plan.next, Some(Version::new(0, 2, 0)));
+        assert!(
+            release_plan
+                .updates
+                .iter()
+                .any(|u| u.path == Path::new("tmtroot/changelog/0.2/0.2.0.tmt"))
+        );
+
+        let summary = release(dir.path(), None).unwrap();
+        assert!(
+            summary
+                .updated_paths
+                .contains(&PathBuf::from("tmtroot/changelog/0.2/0.2.0.tmt"))
+        );
+
+        let changelog =
+            fs::read_to_string(dir.path().join("tmtroot/changelog/0.2/0.2.0.tmt")).unwrap();
+        assert!(changelog.contains("=[v0.2.0]"), "changelog:\n{changelog}");
+        assert!(
+            changelog.contains("==[Breaking Changes]"),
+            "changelog:\n{changelog}"
+        );
+        assert!(
+            changelog.contains("custom templates"),
+            "changelog:\n{changelog}"
+        );
     }
 }

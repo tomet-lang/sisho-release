@@ -108,7 +108,7 @@ fn dry_run_and_execute_release_for_git_repo() {
     assert!(stdout.contains("commits: 1"), "stdout:\n{stdout}");
     assert!(stdout.contains("next: 0.1.1"), "stdout:\n{stdout}");
     assert!(
-        stdout.contains("tmtroot/changelog/v0.1.1.tmt"),
+        stdout.contains("tmtroot/changelog/0.1.1.tmt"),
         "stdout:\n{stdout}"
     );
 
@@ -133,7 +133,7 @@ fn dry_run_and_execute_release_for_git_repo() {
     );
     assert!(exec_stdout.contains("Cargo.toml"), "stdout:\n{exec_stdout}");
     assert!(
-        exec_stdout.contains("tmtroot/changelog/v0.1.1.tmt"),
+        exec_stdout.contains("tmtroot/changelog/0.1.1.tmt"),
         "stdout:\n{exec_stdout}"
     );
     assert!(
@@ -142,8 +142,8 @@ fn dry_run_and_execute_release_for_git_repo() {
             .contains("version = \"0.1.1\"")
     );
     let changelog =
-        fs::read_to_string(dir.path().join("tmtroot/changelog/v0.1.1.tmt")).unwrap();
-    assert!(changelog.contains("=[v0.1.1]"), "changelog:\n{changelog}");
+        fs::read_to_string(dir.path().join("tmtroot/changelog/0.1.1.tmt")).unwrap();
+    assert!(changelog.contains("=[0.1.1]"), "changelog:\n{changelog}");
     assert!(changelog.contains("==[Fixes]"), "changelog:\n{changelog}");
     assert!(
         changelog.contains("$var")
@@ -208,7 +208,7 @@ fn dry_run_and_execute_release_for_jj_repo() {
     assert!(stdout.contains("commits: 1"), "stdout:\n{stdout}");
     assert!(stdout.contains("next: 0.2.0"), "stdout:\n{stdout}");
     assert!(
-        stdout.contains("tmtroot/changelog/v0.2.0.tmt"),
+        stdout.contains("tmtroot/changelog/0.2.0.tmt"),
         "stdout:\n{stdout}"
     );
 
@@ -224,7 +224,7 @@ fn dry_run_and_execute_release_for_jj_repo() {
         "stdout:\n{exec_stdout}"
     );
     assert!(
-        exec_stdout.contains("tmtroot/changelog/v0.2.0.tmt"),
+        exec_stdout.contains("tmtroot/changelog/0.2.0.tmt"),
         "stdout:\n{exec_stdout}"
     );
     assert!(
@@ -233,8 +233,8 @@ fn dry_run_and_execute_release_for_jj_repo() {
             .contains("version = \"0.2.0\"")
     );
     let changelog =
-        fs::read_to_string(dir.path().join("tmtroot/changelog/v0.2.0.tmt")).unwrap();
-    assert!(changelog.contains("=[v0.2.0]"), "changelog:\n{changelog}");
+        fs::read_to_string(dir.path().join("tmtroot/changelog/0.2.0.tmt")).unwrap();
+    assert!(changelog.contains("=[0.2.0]"), "changelog:\n{changelog}");
     assert!(
         changelog.contains("==[Breaking Changes]"),
         "changelog:\n{changelog}"

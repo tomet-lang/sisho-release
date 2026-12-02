@@ -8,6 +8,10 @@ use serde::Deserialize;
 
 /// Default directory (relative to the repository root) for generated changelog pages.
 pub const DEFAULT_CHANGELOG_DIR: &str = "tmtroot/changelog";
+/// Default filename template (relative to `changelog.dir`) for generated changelog pages.
+pub const DEFAULT_CHANGELOG_FILENAME: &str = "{version}.tmt";
+/// Default title template for generated changelog pages.
+pub const DEFAULT_CHANGELOG_TITLE: &str = "{version}";
 
 /// Repository-level release configuration from `.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +28,12 @@ pub struct ChangelogConfig {
     /// Relative directory where per-version `.tmt` changelog pages are written
     /// (defaults to `tmtroot/changelog`).
     pub dir: PathBuf,
+    /// Relative filename template (inside `dir`) for per-version `.tmt` changelog pages
+    /// (defaults to `{version}.tmt`).
+    pub filename: String,
+    /// Level-1 heading title template for per-version `.tmt` changelog pages
+    /// (defaults to `{version}`).
+    pub title: String,
 }
 
 impl Default for ChangelogConfig {
@@ -31,6 +41,8 @@ impl Default for ChangelogConfig {
         Self {
             enabled: true,
             dir: PathBuf::from(DEFAULT_CHANGELOG_DIR),
+            filename: DEFAULT_CHANGELOG_FILENAME.to_string(),
+            title: DEFAULT_CHANGELOG_TITLE.to_string(),
         }
     }
 }
@@ -72,6 +84,8 @@ struct RawConfig {
 struct RawChangelogConfig {
     enabled: Option<bool>,
     dir: Option<PathBuf>,
+    filename: Option<String>,
+    title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +103,8 @@ pub enum ConfigError {
         index: usize,
     },
     EmptyChangelogDir,
+    EmptyChangelogFilename,
+    EmptyChangelogTitle,
     UnsafePath {
         path: PathBuf,
     },
@@ -112,6 +128,12 @@ impl fmt::Display for ConfigError {
             }
             Self::EmptyChangelogDir => {
                 write!(f, "changelog.dir must not be empty")
+            }
+            Self::EmptyChangelogFilename => {
+                write!(f, "changelog.filename must not be empty")
+            }
+            Self::EmptyChangelogTitle => {
+                write!(f, "changelog.title must not be empty")
             }
             Self::UnsafePath { path } => write!(
                 f,
@@ -143,6 +165,8 @@ impl std::error::Error for ConfigError {
             Self::InvalidRegex { source, .. } => Some(source),
             Self::EmptyPath { .. }
             | Self::EmptyChangelogDir
+            | Self::EmptyChangelogFilename
+            | Self::EmptyChangelogTitle
             | Self::UnsafePath { .. }
             | Self::MissingCaptureGroup { .. } => {
                 None
@@ -197,6 +221,29 @@ impl Config {
                 }
                 None => PathBuf::from(DEFAULT_CHANGELOG_DIR),
             },
+            filename: match raw.changelog.filename {
+                Some(filename) => {
+                    if filename.trim().is_empty() {
+                        return Err(ConfigError::EmptyChangelogFilename);
+                    }
+                    if !is_safe_relative_path(Path::new(&filename)) {
+                        return Err(ConfigError::UnsafePath {
+                            path: PathBuf::from(filename),
+                        });
+                    }
+                    filename
+                }
+                None => DEFAULT_CHANGELOG_FILENAME.to_string(),
+            },
+            title: match raw.changelog.title {
+                Some(title) => {
+                    if title.trim().is_empty() {
+                        return Err(ConfigError::EmptyChangelogTitle);
+                    }
+                    title
+                }
+                None => DEFAULT_CHANGELOG_TITLE.to_string(),
+            },
         };
 
         Ok(Self {
@@ -229,6 +276,8 @@ mod tests {
         assert_eq!(cfg.changelog, ChangelogConfig::default());
         assert!(cfg.changelog.enabled);
         assert_eq!(cfg.changelog.dir, PathBuf::from(DEFAULT_CHANGELOG_DIR));
+        assert_eq!(cfg.changelog.filename, DEFAULT_CHANGELOG_FILENAME);
+        assert_eq!(cfg.changelog.title, DEFAULT_CHANGELOG_TITLE);
     }
 
     #[test]
@@ -310,6 +359,71 @@ dir = "docs/releases"
         let cfg = Config::from_toml(toml).unwrap();
         assert!(!cfg.changelog.enabled);
         assert_eq!(cfg.changelog.dir, PathBuf::from("docs/releases"));
+        assert_eq!(cfg.changelog.filename, DEFAULT_CHANGELOG_FILENAME);
+        assert_eq!(cfg.changelog.title, DEFAULT_CHANGELOG_TITLE);
+    }
+
+    #[test]
+    fn parses_custom_changelog_filename_and_title() {
+        let toml = r#"
+[changelog]
+filename = "{major}.{minor}/{version}.tmt"
+title = "v{version}"
+"#;
+        let cfg = Config::from_toml(toml).unwrap();
+        assert_eq!(cfg.changelog.filename, "{major}.{minor}/{version}.tmt");
+        assert_eq!(cfg.changelog.title, "v{version}");
+    }
+
+    #[test]
+    fn rejects_empty_changelog_filename() {
+        for bad in ["", "   "] {
+            let toml = format!(
+                r#"
+[changelog]
+filename = "{bad}"
+"#
+            );
+            let err = Config::from_toml(&toml).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::EmptyChangelogFilename),
+                "expected EmptyChangelogFilename for `{bad}`, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unsafe_changelog_filename() {
+        for bad in ["/etc/passwd", "../outside.tmt", "sub/../../outside.tmt"] {
+            let toml = format!(
+                r#"
+[changelog]
+filename = "{bad}"
+"#
+            );
+            let err = Config::from_toml(&toml).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::UnsafePath { .. }),
+                "expected UnsafePath for `{bad}`, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_empty_changelog_title() {
+        for bad in ["", "   "] {
+            let toml = format!(
+                r#"
+[changelog]
+title = "{bad}"
+"#
+            );
+            let err = Config::from_toml(&toml).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::EmptyChangelogTitle),
+                "expected EmptyChangelogTitle for `{bad}`, got {err:?}"
+            );
+        }
     }
 
     #[test]
