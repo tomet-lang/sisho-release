@@ -1,0 +1,21 @@
+::kind(shelf)
+
+book {
+  title: "sisho-release docs"
+  lang:  en
+  dest:  dist
+}
+
+build {
+  base:    "/sisho-release"
+  kinds:   ("*", "!config", "!index", "!blueprint", "!vocabulary")
+  routing: id
+}
+
+ui.markers {
+  enable:        true
+  strikethrough: true
+
+  custom {
+    fire: icon(flame, color: "#f97316")
+} }
