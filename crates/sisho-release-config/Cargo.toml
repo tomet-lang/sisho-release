@@ -6,7 +6,9 @@ rust-version.workspace = true
 license.workspace      = true
 
 [dependencies]
-# --- Crates.io ---
-regex = { workspace = true }
-serde = { workspace = true }
-toml  = { workspace = true }
+# --- Tomet ---
+hole-engine      = { workspace = true }
+tomet-ast        = { workspace = true }
+tomet-ast-parser = { workspace = true }
+tomet-hole       = { workspace = true }
+tomet-scalar     = { workspace = true }

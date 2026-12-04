@@ -22,6 +22,10 @@ pub struct Cli {
     #[arg(value_name = "VERSION")]
     pub release_version: Option<String>,
 
+    /// Release a specific named package in a multi-package repository.
+    #[arg(short = 'p', long = "package", value_name = "NAME")]
+    pub package: Option<String>,
+
     /// Preview the planned release without modifying the repository.
     #[arg(short = 'n', long)]
     pub dry_run: bool,

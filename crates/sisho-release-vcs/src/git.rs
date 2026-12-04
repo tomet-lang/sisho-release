@@ -61,13 +61,14 @@ impl Vcs for GitRepo {
         }
     }
 
-    fn latest_version_tag(&self) -> Result<Option<Tag>> {
+    fn latest_version_tag(&self, tag_prefix: &str) -> Result<Option<Tag>> {
         if !self.has_head()? {
             return Ok(None);
         }
 
+        let pattern = format!("{tag_prefix}*");
         let out = self
-            .git(&["tag", "--merged", "HEAD", "--list", "v*"])
+            .git(&["tag", "--merged", "HEAD", "--list", &pattern])
             .context("failed to list git tags")?;
         let text = std::str::from_utf8(&out).context("git tag output is not valid UTF-8")?;
 
@@ -76,7 +77,7 @@ impl Vcs for GitRepo {
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .filter_map(|name| {
-                let version = parse_version_tag(name)?;
+                let version = parse_version_tag(name, tag_prefix)?;
                 Some((version, name.to_string()))
             })
             .max_by(|a, b| a.0.cmp(&b.0));
@@ -100,7 +101,7 @@ impl Vcs for GitRepo {
         }))
     }
 
-    fn commits_since(&self, tag: Option<&Tag>) -> Result<Vec<Commit>> {
+    fn commits_since(&self, tag: Option<&Tag>, paths: &[String]) -> Result<Vec<Commit>> {
         if !self.has_head()? {
             return Ok(Vec::new());
         }
@@ -110,8 +111,24 @@ impl Vcs for GitRepo {
             None => "HEAD".to_string(),
         };
 
-        let out = self
-            .git(&["log", "-z", "--format=%H%x1f%B", &range])
+        let mut args = vec![
+            "log".to_string(),
+            "-z".to_string(),
+            "--format=%H%x1f%B".to_string(),
+            range.clone(),
+        ];
+        if !paths.is_empty() {
+            args.push("--".to_string());
+            for path in paths {
+                if path.starts_with(":(") {
+                    args.push(path.clone());
+                } else {
+                    args.push(format!(":(glob){path}"));
+                }
+            }
+        }
+
+        let out = process::run(&self.root, "git", &args)
             .with_context(|| format!("failed to read git commits for `{range}`"))?;
         let text = std::str::from_utf8(&out).context("git log output is not valid UTF-8")?;
 

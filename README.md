@@ -6,7 +6,7 @@ Prepare a release of a repository (`sisho-release` / `sisho release`): decide th
 
 ## Workspace Layout
 
-- `crates/sisho-release-config` (`sisho-release-config`) -- Configuration (`.config/sisho/release.toml` / `.config/sisho-release.toml` / `sisho-release.toml`) types and validation. Layer 0.
+- `crates/sisho-release-config` (`sisho-release-config`) -- Configuration (`.config/sisho/release.ctmt` / `.config/sisho-release.ctmt` / `sisho-release.ctmt`) types and validation. Layer 0.
 - `crates/sisho-release-vcs` (`sisho-release-vcs`) -- VCS abstraction and `jj`/`git` subprocess adapters. Layer 0.
 - `crates/sisho-release-core` (`sisho-release-core`) -- Pure, I/O-free release planning. Layer 1.
 - `crates/sisho-release-run` (`sisho-release-run`) -- Release orchestration, file discovery, and repository writes. Layer 2.
@@ -16,7 +16,8 @@ Prepare a release of a repository (`sisho-release` / `sisho release`): decide th
 
 ```bash
 sisho-release [OPTIONS] [VERSION]   # release VERSION, or the next version decided from the commits
-sisho-release -n, --dry-run         # preview the planned release without modifying the repository
+sisho-release -n, --dry-run         # preview the planned release without modifying the repository (all packages in multi-package mode)
+sisho-release -p, --package <NAME>  # release a specific named package in a multi-package repository
 sisho-release --path <PATH>         # repository to release (defaults to ".")
 sisho-release --sisho-extension-info  # emit Sisho extension metadata JSON and exit 0
 
@@ -25,10 +26,10 @@ sisho release [OPTIONS] [VERSION]   # equivalent invocation via sisho
 
 ## Configuration
 
-Optional repository configuration lives in `.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml` (having more than one is an error). See `crates/sisho-release-config/src/lib.rs`:
+Optional repository configuration lives in `.config/sisho/release.ctmt`, `.config/sisho-release.ctmt`, or `sisho-release.ctmt` (having more than one is an error). See `crates/sisho-release-config/src/lib.rs`:
 
-- `[[version_files]]` -- custom files to update with `path` and a regex `pattern` (requires a capture group).
-- `[changelog]` -- `.tmt` changelog page settings: `enabled` (default `true`), `dir` (default `tmtroot/changelog`), `filename` (default `"{version}.tmt"`), `title` (default `"{version}"`), and `blueprint` (optional relative path to a Tomet blueprint `.tmt` file).
+- `packages: (<name>: (...))` -- required release target table (at least one package); supports `tag_prefix` (defaults to `"v"` when one package is configured, or `"<name>-v"` when multiple packages are configured), `paths` (commit path/glob filter list), `cargo_packages` (`()` to skip Cargo manifests), `version_files` (entries with `path` and a `tomet-hole` `pattern: [...]` containing `<?version(...)>`), and `changelog` (inheriting from top-level `changelog`).
+- `changelog: (...)` -- shared `.tmt` changelog page defaults inherited by all packages: `enabled` (default `true`), `dir` (default `tmtroot/changelog`), `filename` (default `"{version}.tmt"`), `title` (default `"{version}"`), and `blueprint` (optional relative path to a Tomet blueprint `.tmt` file).
 - Blueprint variables (`::var`) -- `version`, `major`, `minor`, `patch`, `date`, `changes` (grouped commit sections), and per-group lists (`breaking`, `features`, `fixes`, `perf`, `other`).
 
 ## Building and Testing

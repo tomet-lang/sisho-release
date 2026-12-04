@@ -13,7 +13,10 @@ pub mod version;
 
 pub use changelog::ChangelogError;
 pub use replace::ReplaceError;
-pub use sisho_release_config::{ChangelogConfig, Config, ConfigError, VersionFile};
+pub use sisho_release_config::{
+    ChangelogConfig, Config, ConfigError, DEFAULT_TAG_PREFIX, PackageConfig, ReleaseTarget,
+    VersionFile,
+};
 pub use version::{
     Bump, NotNewer, apply, bump_of, check_requested, next_version, parse_version_arg,
 };

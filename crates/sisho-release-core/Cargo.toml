@@ -8,6 +8,7 @@ license.workspace      = true
 [dependencies]
 sisho-release-config = { workspace = true }
 # --- Tomet ---
+hole-engine      = { workspace = true }
 tomet-ast        = { workspace = true }
 tomet-ast-parser = { workspace = true }
 tomet-config     = { workspace = true }
@@ -21,6 +22,5 @@ tomet-span       = { workspace = true }
 tomet-transform  = { workspace = true }
 # --- Crates.io ---
 git-cliff-core = { workspace = true }
-regex          = { workspace = true }
 semver         = { workspace = true }
 toml_edit      = { workspace = true }

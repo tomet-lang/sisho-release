@@ -1,11 +1,17 @@
-//! Configuration loaded from `.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml`.
+//! Configuration loaded from `.config/sisho/release.ctmt`, `.config/sisho-release.ctmt`, or `sisho-release.ctmt`.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-use regex::Regex;
-use serde::Deserialize;
+use hole_engine::{Pattern, Program};
+use tomet_ast::{Tuple, Value};
+use tomet_scalar::Scalar;
 
+/// Default git/jj tag prefix used when only one package is configured.
+pub const DEFAULT_TAG_PREFIX: &str = "v";
+/// Implicit package name used when no configuration file exists on disk.
+pub const DEFAULT_PACKAGE_NAME: &str = "default";
 /// Default directory (relative to the repository root) for generated changelog pages.
 pub const DEFAULT_CHANGELOG_DIR: &str = "tmtroot/changelog";
 /// Default filename template (relative to `changelog.dir`) for generated changelog pages.
@@ -13,14 +19,40 @@ pub const DEFAULT_CHANGELOG_FILENAME: &str = "{version}.tmt";
 /// Default title template for generated changelog pages.
 pub const DEFAULT_CHANGELOG_TITLE: &str = "{version}";
 
-/// Repository-level release configuration from `.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Repository-level release configuration from `.config/sisho/release.ctmt`, `.config/sisho-release.ctmt`, or `sisho-release.ctmt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
+    pub changelog: ChangelogConfig,
+    pub packages: BTreeMap<String, PackageConfig>,
+}
+
+/// Release configuration for a named package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageConfig {
+    /// Tag prefix for this package (defaults to `"v"` for a single package, or `"{name}-v"` when multiple packages are configured).
+    pub tag_prefix: String,
+    /// Relative paths or globs scoping commits that affect this package.
+    pub paths: Vec<String>,
+    /// Optional list of Cargo package names to update (`None` = auto/all, `Some([])` = none).
+    pub cargo_packages: Option<Vec<String>>,
+    /// Custom pattern-matched version files for this package.
     pub version_files: Vec<VersionFile>,
+    /// Changelog generation configuration for this package.
     pub changelog: ChangelogConfig,
 }
 
-/// Changelog generation configuration from `[changelog]` in `.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml`.
+/// Normalized view of a release target package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseTarget<'a> {
+    pub name: &'a str,
+    pub tag_prefix: &'a str,
+    pub paths: &'a [String],
+    pub cargo_packages: Option<&'a [String]>,
+    pub version_files: &'a [VersionFile],
+    pub changelog: &'a ChangelogConfig,
+}
+
+/// Changelog generation configuration from `changelog: (...)` in `.config/sisho/release.ctmt`, `.config/sisho-release.ctmt`, or `sisho-release.ctmt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangelogConfig {
     /// Whether `.tmt` changelog page generation is enabled (defaults to `true`).
@@ -51,40 +83,41 @@ impl Default for ChangelogConfig {
     }
 }
 
-/// A custom file whose version string is matched and replaced via regex.
-#[derive(Debug, Clone)]
+/// A custom file whose version string is matched and replaced via a `tomet-hole` pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionFile {
     pub path: PathBuf,
-    pub pattern: String,
-    regex: Regex,
+    pattern: Pattern,
+    program: Program,
 }
 
 impl VersionFile {
-    /// Compiled regular expression for matching the version in this file.
-    pub fn regex(&self) -> &Regex {
-        &self.regex
+    /// Compiled `hole-engine` pattern AST for matching the version in this file.
+    pub fn pattern(&self) -> &Pattern {
+        &self.pattern
+    }
+
+    /// Compiled `hole-engine` bytecode program for matching the version in this file.
+    pub fn program(&self) -> &Program {
+        &self.program
     }
 }
 
-impl PartialEq for VersionFile {
-    fn eq(&self, other: &Self) -> bool {
-        self.path == other.path && self.pattern == other.pattern
-    }
-}
-
-impl Eq for VersionFile {}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RawConfig {
-    #[serde(default)]
+    changelog: RawChangelogConfig,
+    packages: BTreeMap<String, RawPackageConfig>,
+}
+
+#[derive(Default)]
+struct RawPackageConfig {
+    tag_prefix: Option<String>,
+    paths: Vec<String>,
+    cargo_packages: Option<Vec<String>>,
     version_files: Vec<RawVersionFile>,
-    #[serde(default)]
     changelog: RawChangelogConfig,
 }
 
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
+#[derive(Default)]
 struct RawChangelogConfig {
     enabled: Option<bool>,
     dir: Option<PathBuf>,
@@ -93,17 +126,39 @@ struct RawChangelogConfig {
     blueprint: Option<PathBuf>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RawVersionFile {
     path: PathBuf,
-    pattern: String,
+    blocks: Vec<tomet_ast::Block>,
 }
 
 /// Errors produced when parsing or validating release configuration.
 #[derive(Debug)]
 pub enum ConfigError {
-    Toml(toml::de::Error),
+    Ctmt(String),
+    EmptyPackages,
+    InvalidPackageName {
+        name: String,
+    },
+    EmptyTagPrefix {
+        package: String,
+    },
+    DuplicateTagPrefix {
+        tag_prefix: String,
+        first_package: String,
+        second_package: String,
+    },
+    EmptyPackagePath {
+        package: String,
+        index: usize,
+    },
+    EmptyCargoPackage {
+        package: String,
+        index: usize,
+    },
+    PackageRequired,
+    UnknownPackage {
+        name: String,
+    },
     EmptyPath {
         index: usize,
     },
@@ -114,21 +169,50 @@ pub enum ConfigError {
     UnsafePath {
         path: PathBuf,
     },
-    InvalidRegex {
+    InvalidPattern {
         path: PathBuf,
-        pattern: String,
-        source: regex::Error,
+        source: tomet_hole::CompileError,
     },
-    MissingCaptureGroup {
+    MissingCapture {
         path: PathBuf,
-        pattern: String,
     },
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Toml(err) => write!(f, "invalid release config: {err}"),
+            Self::Ctmt(err) => write!(f, "invalid release config: {err}"),
+            Self::EmptyPackages => write!(f, "`packages` must define at least one package"),
+            Self::InvalidPackageName { name } => write!(
+                f,
+                "invalid package name `{name}`: must be non-empty and must not contain whitespace, `/`, `\\`, or `..`"
+            ),
+            Self::EmptyTagPrefix { package } => {
+                write!(f, "packages.{package}.tag_prefix must not be empty")
+            }
+            Self::DuplicateTagPrefix {
+                tag_prefix,
+                first_package,
+                second_package,
+            } => write!(
+                f,
+                "duplicate tag_prefix `{tag_prefix}` used by both `{first_package}` and `{second_package}`"
+            ),
+            Self::EmptyPackagePath { package, index } => {
+                write!(f, "packages.{package}.paths[{index}] must not be empty")
+            }
+            Self::EmptyCargoPackage { package, index } => {
+                write!(
+                    f,
+                    "packages.{package}.cargo_packages[{index}] must not be empty"
+                )
+            }
+            Self::PackageRequired => {
+                write!(f, "a package name is required when multiple packages are configured")
+            }
+            Self::UnknownPackage { name } => {
+                write!(f, "unknown package `{name}`")
+            }
             Self::EmptyPath { index } => {
                 write!(f, "version_files[{index}].path must not be empty")
             }
@@ -149,18 +233,14 @@ impl fmt::Display for ConfigError {
                 "path `{}` must be relative and must not escape the repository root",
                 path.display()
             ),
-            Self::InvalidRegex {
-                path,
-                pattern,
-                source,
-            } => write!(
+            Self::InvalidPattern { path, source } => write!(
                 f,
-                "invalid regex `{pattern}` for version file `{}`: {source}",
+                "invalid hole pattern for version file `{}`: {source}",
                 path.display()
             ),
-            Self::MissingCaptureGroup { path, pattern } => write!(
+            Self::MissingCapture { path } => write!(
                 f,
-                "regex `{pattern}` for version file `{}` must contain at least one capture group (named `version` or group 1)",
+                "hole pattern for version file `{}` must contain at least one capture (e.g. `<?version(version)>`)",
                 path.display()
             ),
         }
@@ -170,109 +250,532 @@ impl fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Toml(err) => Some(err),
-            Self::InvalidRegex { source, .. } => Some(source),
-            Self::EmptyPath { .. }
+            Self::InvalidPattern { source, .. } => Some(source),
+            Self::Ctmt(_)
+            | Self::EmptyPackages
+            | Self::InvalidPackageName { .. }
+            | Self::EmptyTagPrefix { .. }
+            | Self::DuplicateTagPrefix { .. }
+            | Self::EmptyPackagePath { .. }
+            | Self::EmptyCargoPackage { .. }
+            | Self::PackageRequired
+            | Self::UnknownPackage { .. }
+            | Self::EmptyPath { .. }
             | Self::EmptyChangelogDir
             | Self::EmptyChangelogFilename
             | Self::EmptyChangelogTitle
             | Self::EmptyChangelogBlueprint
             | Self::UnsafePath { .. }
-            | Self::MissingCaptureGroup { .. } => {
-                None
-            }
+            | Self::MissingCapture { .. } => None,
         }
     }
 }
 
 impl Config {
-    /// Parses and validates a release configuration TOML document (`.config/sisho/release.toml`, `.config/sisho-release.toml`, or `sisho-release.toml`).
-    pub fn from_toml(input: &str) -> Result<Self, ConfigError> {
-        let raw: RawConfig = toml::from_str(input).map_err(ConfigError::Toml)?;
-        let mut version_files = Vec::with_capacity(raw.version_files.len());
+    /// Returns the implicit single-package configuration used when no release config file exists on disk.
+    pub fn default_single() -> Self {
+        let mut packages = BTreeMap::new();
+        packages.insert(
+            DEFAULT_PACKAGE_NAME.to_string(),
+            PackageConfig {
+                tag_prefix: DEFAULT_TAG_PREFIX.to_string(),
+                paths: Vec::new(),
+                cargo_packages: None,
+                version_files: Vec::new(),
+                changelog: ChangelogConfig::default(),
+            },
+        );
+        Self {
+            changelog: ChangelogConfig::default(),
+            packages,
+        }
+    }
 
-        for (index, entry) in raw.version_files.into_iter().enumerate() {
-            if entry.path.as_os_str().is_empty() {
-                return Err(ConfigError::EmptyPath { index });
-            }
-            if !is_safe_relative_path(&entry.path) {
-                return Err(ConfigError::UnsafePath { path: entry.path });
-            }
-            let regex = Regex::new(&entry.pattern).map_err(|source| ConfigError::InvalidRegex {
-                path: entry.path.clone(),
-                pattern: entry.pattern.clone(),
-                source,
-            })?;
-            // Group 0 is the full match; at least one explicit capture group is required.
-            if regex.captures_len() < 2 {
-                return Err(ConfigError::MissingCaptureGroup {
-                    path: entry.path,
-                    pattern: entry.pattern,
-                });
-            }
-            version_files.push(VersionFile {
-                path: entry.path,
-                pattern: entry.pattern,
-                regex,
-            });
+    /// Parses and validates a release configuration `.ctmt` document (`.config/sisho/release.ctmt`, `.config/sisho-release.ctmt`, or `sisho-release.ctmt`).
+    pub fn from_ctmt(input: &str) -> Result<Self, ConfigError> {
+        let value =
+            tomet_ast_parser::parse_value(input).map_err(|e| ConfigError::Ctmt(e.to_string()))?;
+        let raw = parse_raw_config(&value)?;
+        let default_changelog = resolve_changelog(&raw.changelog, None)?;
+
+        if raw.packages.is_empty() {
+            return Err(ConfigError::EmptyPackages);
         }
 
-        let changelog = ChangelogConfig {
-            enabled: raw.changelog.enabled.unwrap_or(true),
-            dir: match raw.changelog.dir {
-                Some(dir) => {
-                    if dir.as_os_str().is_empty() {
-                        return Err(ConfigError::EmptyChangelogDir);
-                    }
-                    if !is_safe_relative_path(&dir) {
-                        return Err(ConfigError::UnsafePath { path: dir });
-                    }
-                    dir
+        let single_package = raw.packages.len() == 1;
+        let mut packages = BTreeMap::new();
+        let mut seen_prefixes: HashMap<String, String> = HashMap::new();
+
+        for (name, raw_pkg) in raw.packages {
+            if !is_valid_package_name(&name) {
+                return Err(ConfigError::InvalidPackageName { name });
+            }
+
+            let tag_prefix = raw_pkg.tag_prefix.unwrap_or_else(|| {
+                if single_package {
+                    DEFAULT_TAG_PREFIX.to_string()
+                } else {
+                    format!("{name}-v")
                 }
-                None => PathBuf::from(DEFAULT_CHANGELOG_DIR),
-            },
-            filename: match raw.changelog.filename {
-                Some(filename) => {
-                    if filename.trim().is_empty() {
-                        return Err(ConfigError::EmptyChangelogFilename);
-                    }
-                    if !is_safe_relative_path(Path::new(&filename)) {
-                        return Err(ConfigError::UnsafePath {
-                            path: PathBuf::from(filename),
+            });
+            if tag_prefix.trim().is_empty() {
+                return Err(ConfigError::EmptyTagPrefix { package: name });
+            }
+            if let Some(first_package) = seen_prefixes.get(&tag_prefix) {
+                return Err(ConfigError::DuplicateTagPrefix {
+                    tag_prefix,
+                    first_package: first_package.clone(),
+                    second_package: name,
+                });
+            }
+            seen_prefixes.insert(tag_prefix.clone(), name.clone());
+
+            for (index, p) in raw_pkg.paths.iter().enumerate() {
+                if p.trim().is_empty() {
+                    return Err(ConfigError::EmptyPackagePath {
+                        package: name,
+                        index,
+                    });
+                }
+                let path = Path::new(p);
+                if !is_safe_relative_path(path) {
+                    return Err(ConfigError::UnsafePath {
+                        path: path.to_path_buf(),
+                    });
+                }
+            }
+
+            if let Some(cargo_pkgs) = &raw_pkg.cargo_packages {
+                for (index, pkg_name) in cargo_pkgs.iter().enumerate() {
+                    if pkg_name.trim().is_empty() {
+                        return Err(ConfigError::EmptyCargoPackage {
+                            package: name,
+                            index,
                         });
                     }
-                    filename
                 }
-                None => DEFAULT_CHANGELOG_FILENAME.to_string(),
-            },
-            title: match raw.changelog.title {
-                Some(title) => {
-                    if title.trim().is_empty() {
-                        return Err(ConfigError::EmptyChangelogTitle);
-                    }
-                    title
-                }
-                None => DEFAULT_CHANGELOG_TITLE.to_string(),
-            },
-            blueprint: match raw.changelog.blueprint {
-                Some(blueprint) => {
-                    if blueprint.as_os_str().is_empty() {
-                        return Err(ConfigError::EmptyChangelogBlueprint);
-                    }
-                    if !is_safe_relative_path(&blueprint) {
-                        return Err(ConfigError::UnsafePath { path: blueprint });
-                    }
-                    Some(blueprint)
-                }
-                None => None,
-            },
-        };
+            }
+
+            let version_files = parse_version_files(raw_pkg.version_files)?;
+            let changelog = resolve_changelog(&raw.changelog, Some(&raw_pkg.changelog))?;
+
+            packages.insert(
+                name,
+                PackageConfig {
+                    tag_prefix,
+                    paths: raw_pkg.paths,
+                    cargo_packages: raw_pkg.cargo_packages,
+                    version_files,
+                    changelog,
+                },
+            );
+        }
 
         Ok(Self {
-            version_files,
-            changelog,
+            changelog: default_changelog,
+            packages,
         })
     }
+
+    /// Returns all configured release targets in deterministic order.
+    pub fn targets(&self) -> Vec<ReleaseTarget<'_>> {
+        self.packages
+            .iter()
+            .map(|(name, pkg)| package_target(name, pkg))
+            .collect()
+    }
+
+    /// Resolves a single release target by optional package name.
+    ///
+    /// `Some(name)` looks up the named package (returning [`ConfigError::UnknownPackage`] if
+    /// missing). `None` returns the sole package when `packages.len() == 1`, or
+    /// [`ConfigError::PackageRequired`] when multiple packages are configured.
+    pub fn resolve_target(&self, package: Option<&str>) -> Result<ReleaseTarget<'_>, ConfigError> {
+        match package {
+            Some(name) => self
+                .packages
+                .get_key_value(name)
+                .map(|(key, pkg)| package_target(key, pkg))
+                .ok_or_else(|| ConfigError::UnknownPackage {
+                    name: name.to_owned(),
+                }),
+            None if self.packages.len() == 1 => {
+                let (key, pkg) = self
+                    .packages
+                    .iter()
+                    .next()
+                    .expect("packages.len() == 1 guarantees one entry");
+                Ok(package_target(key, pkg))
+            }
+            None => Err(ConfigError::PackageRequired),
+        }
+    }
+}
+
+fn parse_raw_config(value: &Value) -> Result<RawConfig, ConfigError> {
+    let tuple = expect_tuple(value, "config root")?;
+    let mut changelog = RawChangelogConfig::default();
+    let mut packages = None;
+
+    for (key, val) in named_entries(tuple, "config root")? {
+        match key {
+            "changelog" => {
+                changelog = parse_raw_changelog(val, "changelog")?;
+            }
+            "packages" => {
+                packages = Some(parse_raw_packages(val)?);
+            }
+            other => {
+                return Err(ConfigError::Ctmt(format!(
+                    "unknown field `{other}` in config root"
+                )));
+            }
+        }
+    }
+
+    let packages = packages
+        .ok_or_else(|| ConfigError::Ctmt("missing required field `packages`".to_string()))?;
+
+    Ok(RawConfig {
+        changelog,
+        packages,
+    })
+}
+
+fn parse_raw_packages(value: &Value) -> Result<BTreeMap<String, RawPackageConfig>, ConfigError> {
+    let tuple = expect_tuple(value, "packages")?;
+    let mut packages = BTreeMap::new();
+    for (name, val) in named_entries(tuple, "packages")? {
+        if !is_valid_package_name(name) {
+            return Err(ConfigError::InvalidPackageName {
+                name: name.to_string(),
+            });
+        }
+        let ctx = format!("packages.{name}");
+        let pkg = parse_raw_package(val, &ctx)?;
+        packages.insert(name.to_string(), pkg);
+    }
+    Ok(packages)
+}
+
+fn parse_raw_package(value: &Value, ctx: &str) -> Result<RawPackageConfig, ConfigError> {
+    let tuple = expect_tuple(value, ctx)?;
+    let mut pkg = RawPackageConfig::default();
+
+    for (key, val) in named_entries(tuple, ctx)? {
+        match key {
+            "tag_prefix" => {
+                pkg.tag_prefix = Some(expect_text(val, &format!("{ctx}.tag_prefix"))?);
+            }
+            "paths" => {
+                pkg.paths = expect_text_list(val, &format!("{ctx}.paths"))?;
+            }
+            "cargo_packages" => {
+                pkg.cargo_packages = Some(expect_text_list(val, &format!("{ctx}.cargo_packages"))?);
+            }
+            "version_files" => {
+                pkg.version_files = parse_raw_version_files(val, &format!("{ctx}.version_files"))?;
+            }
+            "changelog" => {
+                pkg.changelog = parse_raw_changelog(val, &format!("{ctx}.changelog"))?;
+            }
+            other => {
+                return Err(ConfigError::Ctmt(format!(
+                    "unknown field `{other}` in `{ctx}`"
+                )));
+            }
+        }
+    }
+
+    Ok(pkg)
+}
+
+fn parse_raw_changelog(value: &Value, ctx: &str) -> Result<RawChangelogConfig, ConfigError> {
+    let tuple = expect_tuple(value, ctx)?;
+    let mut cfg = RawChangelogConfig::default();
+
+    for (key, val) in named_entries(tuple, ctx)? {
+        match key {
+            "enabled" => {
+                cfg.enabled = Some(expect_bool(val, &format!("{ctx}.enabled"))?);
+            }
+            "dir" => {
+                cfg.dir = Some(PathBuf::from(expect_text(val, &format!("{ctx}.dir"))?));
+            }
+            "filename" => {
+                cfg.filename = Some(expect_text(val, &format!("{ctx}.filename"))?);
+            }
+            "title" => {
+                cfg.title = Some(expect_text(val, &format!("{ctx}.title"))?);
+            }
+            "blueprint" => {
+                cfg.blueprint = Some(PathBuf::from(expect_text(
+                    val,
+                    &format!("{ctx}.blueprint"),
+                )?));
+            }
+            other => {
+                return Err(ConfigError::Ctmt(format!(
+                    "unknown field `{other}` in `{ctx}`"
+                )));
+            }
+        }
+    }
+
+    Ok(cfg)
+}
+
+fn parse_raw_version_files(value: &Value, ctx: &str) -> Result<Vec<RawVersionFile>, ConfigError> {
+    let tuple = expect_tuple(value, ctx)?;
+    let mut out = Vec::with_capacity(tuple.len());
+
+    for (idx, entry) in tuple.entries().enumerate() {
+        if entry.key().is_some() {
+            return Err(ConfigError::Ctmt(format!(
+                "`{ctx}` must be a tuple of unnamed version file entries"
+            )));
+        }
+        let item_ctx = format!("{ctx}[{idx}]");
+        let item_tuple = expect_tuple(entry.value(), &item_ctx)?;
+        let mut path = None;
+        let mut blocks = None;
+
+        for (key, val) in named_entries(item_tuple, &item_ctx)? {
+            match key {
+                "path" => {
+                    path = Some(PathBuf::from(expect_text(
+                        val,
+                        &format!("{item_ctx}.path"),
+                    )?));
+                }
+                "pattern" => match val {
+                    Value::Blocks(b) => blocks = Some(b.clone()),
+                    _ => {
+                        return Err(ConfigError::Ctmt(format!(
+                            "`{item_ctx}.pattern` must be a block pattern `[...]`"
+                        )));
+                    }
+                },
+                other => {
+                    return Err(ConfigError::Ctmt(format!(
+                        "unknown field `{other}` in `{item_ctx}`"
+                    )));
+                }
+            }
+        }
+
+        let path = path.ok_or_else(|| {
+            ConfigError::Ctmt(format!("missing required field `path` in `{item_ctx}`"))
+        })?;
+        let blocks = blocks.ok_or_else(|| {
+            ConfigError::Ctmt(format!("missing required field `pattern` in `{item_ctx}`"))
+        })?;
+
+        out.push(RawVersionFile { path, blocks });
+    }
+
+    Ok(out)
+}
+
+fn expect_tuple<'a>(value: &'a Value, ctx: &str) -> Result<&'a Tuple, ConfigError> {
+    match value {
+        Value::Tuple(tuple) => Ok(tuple),
+        _ => Err(ConfigError::Ctmt(format!("`{ctx}` must be a tuple `(...)`"))),
+    }
+}
+
+fn named_entries<'a>(
+    tuple: &'a Tuple,
+    ctx: &str,
+) -> Result<Vec<(&'a str, &'a Value)>, ConfigError> {
+    let mut out = Vec::with_capacity(tuple.len());
+    for entry in tuple.entries() {
+        let name = entry.name().ok_or_else(|| {
+            ConfigError::Ctmt(format!(
+                "expected `key: value` entry in `{ctx}`, found unnamed or non-name-keyed entry"
+            ))
+        })?;
+        out.push((name, entry.value()));
+    }
+    Ok(out)
+}
+
+fn expect_text(value: &Value, ctx: &str) -> Result<String, ConfigError> {
+    match value {
+        Value::Scalar(Scalar::Text(s)) => Ok(s.clone()),
+        _ => Err(ConfigError::Ctmt(format!("`{ctx}` must be a string"))),
+    }
+}
+
+fn expect_bool(value: &Value, ctx: &str) -> Result<bool, ConfigError> {
+    match value {
+        Value::Scalar(Scalar::Bool(b)) => Ok(*b),
+        _ => Err(ConfigError::Ctmt(format!("`{ctx}` must be a boolean"))),
+    }
+}
+
+fn expect_text_list(value: &Value, ctx: &str) -> Result<Vec<String>, ConfigError> {
+    let tuple = expect_tuple(value, ctx)?;
+    let mut out = Vec::with_capacity(tuple.len());
+    for (idx, entry) in tuple.entries().enumerate() {
+        if entry.key().is_some() {
+            return Err(ConfigError::Ctmt(format!(
+                "`{ctx}` must be a tuple of unnamed strings"
+            )));
+        }
+        out.push(expect_text(entry.value(), &format!("{ctx}[{idx}]"))?);
+    }
+    Ok(out)
+}
+
+fn package_target<'a>(name: &'a str, pkg: &'a PackageConfig) -> ReleaseTarget<'a> {
+    ReleaseTarget {
+        name,
+        tag_prefix: &pkg.tag_prefix,
+        paths: &pkg.paths,
+        cargo_packages: pkg.cargo_packages.as_deref(),
+        version_files: &pkg.version_files,
+        changelog: &pkg.changelog,
+    }
+}
+
+fn parse_version_files(raw_files: Vec<RawVersionFile>) -> Result<Vec<VersionFile>, ConfigError> {
+    let mut version_files = Vec::with_capacity(raw_files.len());
+    for (index, entry) in raw_files.into_iter().enumerate() {
+        if entry.path.as_os_str().is_empty() {
+            return Err(ConfigError::EmptyPath { index });
+        }
+        if !is_safe_relative_path(&entry.path) {
+            return Err(ConfigError::UnsafePath { path: entry.path });
+        }
+        let pattern = tomet_hole::compile_blocks(&entry.blocks).map_err(|source| {
+            ConfigError::InvalidPattern {
+                path: entry.path.clone(),
+                source,
+            }
+        })?;
+        if !pattern_has_capture(&pattern) {
+            return Err(ConfigError::MissingCapture { path: entry.path });
+        }
+        let program = Program::compile(&pattern);
+        version_files.push(VersionFile {
+            path: entry.path,
+            pattern,
+            program,
+        });
+    }
+    Ok(version_files)
+}
+
+fn pattern_has_capture(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Capture { .. } => true,
+        Pattern::Seq(parts) | Pattern::Alt(parts) => parts.iter().any(pattern_has_capture),
+        Pattern::Repeat { inner, .. } => pattern_has_capture(inner),
+        Pattern::SepBy { item, sep, .. } => pattern_has_capture(item) || pattern_has_capture(sep),
+        Pattern::Literal(_)
+        | Pattern::AnyChar { .. }
+        | Pattern::Class(_)
+        | Pattern::Not(_)
+        | Pattern::Lookahead(_)
+        | Pattern::Start
+        | Pattern::End
+        | Pattern::WordBoundary
+        | Pattern::Balanced { .. }
+        | Pattern::Builtin(_) => false,
+    }
+}
+
+fn resolve_changelog(
+    base: &RawChangelogConfig,
+    overlay: Option<&RawChangelogConfig>,
+) -> Result<ChangelogConfig, ConfigError> {
+    let enabled = overlay
+        .and_then(|o| o.enabled)
+        .or(base.enabled)
+        .unwrap_or(true);
+
+    let dir = match overlay
+        .and_then(|o| o.dir.as_ref())
+        .or(base.dir.as_ref())
+    {
+        Some(dir) => {
+            if dir.as_os_str().is_empty() {
+                return Err(ConfigError::EmptyChangelogDir);
+            }
+            if !is_safe_relative_path(dir) {
+                return Err(ConfigError::UnsafePath { path: dir.clone() });
+            }
+            dir.clone()
+        }
+        None => PathBuf::from(DEFAULT_CHANGELOG_DIR),
+    };
+
+    let filename = match overlay
+        .and_then(|o| o.filename.as_ref())
+        .or(base.filename.as_ref())
+    {
+        Some(filename) => {
+            if filename.trim().is_empty() {
+                return Err(ConfigError::EmptyChangelogFilename);
+            }
+            if !is_safe_relative_path(Path::new(filename)) {
+                return Err(ConfigError::UnsafePath {
+                    path: PathBuf::from(filename),
+                });
+            }
+            filename.clone()
+        }
+        None => DEFAULT_CHANGELOG_FILENAME.to_string(),
+    };
+
+    let title = match overlay
+        .and_then(|o| o.title.as_ref())
+        .or(base.title.as_ref())
+    {
+        Some(title) => {
+            if title.trim().is_empty() {
+                return Err(ConfigError::EmptyChangelogTitle);
+            }
+            title.clone()
+        }
+        None => DEFAULT_CHANGELOG_TITLE.to_string(),
+    };
+
+    let blueprint = match overlay
+        .and_then(|o| o.blueprint.as_ref())
+        .or(base.blueprint.as_ref())
+    {
+        Some(blueprint) => {
+            if blueprint.as_os_str().is_empty() {
+                return Err(ConfigError::EmptyChangelogBlueprint);
+            }
+            if !is_safe_relative_path(blueprint) {
+                return Err(ConfigError::UnsafePath {
+                    path: blueprint.clone(),
+                });
+            }
+            Some(blueprint.clone())
+        }
+        None => None,
+    };
+
+    Ok(ChangelogConfig {
+        enabled,
+        dir,
+        filename,
+        title,
+        blueprint,
+    })
+}
+
+fn is_valid_package_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && !name.contains("..")
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.chars().any(char::is_whitespace)
 }
 
 fn is_safe_relative_path(path: &Path) -> bool {
@@ -292,78 +795,143 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_empty_config() {
-        let cfg = Config::from_toml("").unwrap();
-        assert!(cfg.version_files.is_empty());
+    fn default_single_returns_implicit_default_package() {
+        let cfg = Config::default_single();
         assert_eq!(cfg.changelog, ChangelogConfig::default());
-        assert!(cfg.changelog.enabled);
-        assert_eq!(cfg.changelog.dir, PathBuf::from(DEFAULT_CHANGELOG_DIR));
-        assert_eq!(cfg.changelog.filename, DEFAULT_CHANGELOG_FILENAME);
-        assert_eq!(cfg.changelog.title, DEFAULT_CHANGELOG_TITLE);
+        assert_eq!(cfg.packages.len(), 1);
+        let default_pkg = &cfg.packages[DEFAULT_PACKAGE_NAME];
+        assert_eq!(default_pkg.tag_prefix, DEFAULT_TAG_PREFIX);
+        assert!(default_pkg.paths.is_empty());
+        assert_eq!(default_pkg.cargo_packages, None);
+        assert!(default_pkg.version_files.is_empty());
+        assert_eq!(default_pkg.changelog, ChangelogConfig::default());
     }
 
     #[test]
-    fn parses_named_and_numbered_version_files() {
-        let toml = r#"
-[[version_files]]
-path = "package.json"
-pattern = '"version":\s*"(?<version>[^"]+)"'
-
-[[version_files]]
-path = "README.md"
-pattern = 'version = "([^"]+)"'
-"#;
-        let cfg = Config::from_toml(toml).unwrap();
-        assert_eq!(cfg.version_files.len(), 2);
-        assert_eq!(cfg.version_files[0].path, PathBuf::from("package.json"));
-        assert_eq!(cfg.version_files[1].path, PathBuf::from("README.md"));
+    fn rejects_config_without_packages() {
+        let err = Config::from_ctmt("").unwrap_err();
+        assert!(matches!(err, ConfigError::Ctmt(_)));
     }
 
     #[test]
-    fn rejects_invalid_regex() {
-        let toml = r#"
-[[version_files]]
-path = "package.json"
-pattern = '"version": "(unclosed'
+    fn rejects_top_level_version_files() {
+        let ctmt = r#"
+version_files: (
+  (
+    path: "package.json",
+    pattern: ["version": "<?version(version)>"],
+  ),
+)
+
+packages: (
+  app: (),
+)
 "#;
-        let err = Config::from_toml(toml).unwrap_err();
-        assert!(matches!(err, ConfigError::InvalidRegex { .. }));
+        let err = Config::from_ctmt(ctmt).unwrap_err();
+        assert!(matches!(err, ConfigError::Ctmt(_)));
     }
 
     #[test]
-    fn rejects_regex_without_capture_group() {
-        let toml = r#"
-[[version_files]]
-path = "package.json"
-pattern = '"version":\s*"[^"]+"'
+    fn parses_single_package_defaults_and_version_files() {
+        let ctmt = r#"
+packages: (
+  app: (
+    version_files: (
+      (
+        path: "package.json",
+        pattern: ["version": "<?version(version)>"],
+      ),
+      (
+        path: "README.md",
+        pattern: [version = "<?not_chars(version, "\"")>"],
+      ),
+    ),
+  ),
+)
 "#;
-        let err = Config::from_toml(toml).unwrap_err();
-        assert!(matches!(err, ConfigError::MissingCaptureGroup { .. }));
+        let cfg = Config::from_ctmt(ctmt).unwrap();
+        assert_eq!(cfg.packages.len(), 1);
+        let app = &cfg.packages["app"];
+        assert_eq!(app.tag_prefix, DEFAULT_TAG_PREFIX);
+        assert_eq!(app.version_files.len(), 2);
+        assert_eq!(app.version_files[0].path, PathBuf::from("package.json"));
+        assert_eq!(app.version_files[1].path, PathBuf::from("README.md"));
+        assert_eq!(app.changelog, ChangelogConfig::default());
+    }
+
+    #[test]
+    fn rejects_invalid_pattern() {
+        let ctmt = r#"
+packages: (
+  app: (
+    version_files: (
+      (
+        path: "package.json",
+        pattern: ["version": "<?unknown_matcher(version)>"],
+      ),
+    ),
+  ),
+)
+"#;
+        let err = Config::from_ctmt(ctmt).unwrap_err();
+        assert!(matches!(err, ConfigError::InvalidPattern { .. }));
+    }
+
+    #[test]
+    fn rejects_pattern_without_capture() {
+        let ctmt = r#"
+packages: (
+  app: (
+    version_files: (
+      (
+        path: "package.json",
+        pattern: ["version": "<?version>"],
+      ),
+    ),
+  ),
+)
+"#;
+        let err = Config::from_ctmt(ctmt).unwrap_err();
+        assert!(matches!(err, ConfigError::MissingCapture { .. }));
     }
 
     #[test]
     fn rejects_unknown_fields() {
-        let toml = r#"
-[[version_files]]
-path = "package.json"
-pattern = 'v(\d+\.\d+\.\d+)'
-extra = true
+        let ctmt = r#"
+packages: (
+  app: (
+    version_files: (
+      (
+        path: "package.json",
+        pattern: [v<?version(version)>],
+        extra: true,
+      ),
+    ),
+  ),
+)
 "#;
-        let err = Config::from_toml(toml).unwrap_err();
-        assert!(matches!(err, ConfigError::Toml(_)));
+        let err = Config::from_ctmt(ctmt).unwrap_err();
+        assert!(matches!(err, ConfigError::Ctmt(_)));
     }
 
     #[test]
     fn rejects_unsafe_paths() {
         for bad in ["/etc/passwd", "../outside.txt", "sub/../../outside.txt"] {
-            let toml = format!(
+            let ctmt = format!(
                 r#"
-[[version_files]]
-path = "{bad}"
-pattern = 'v(\d+\.\d+\.\d+)'
+packages: (
+  app: (
+    version_files: (
+      (
+        path: "{bad}",
+        pattern: [v<?version(version)>],
+      ),
+    ),
+  ),
+)
 "#
             );
-            let err = Config::from_toml(&toml).unwrap_err();
+            let err = Config::from_ctmt(&ctmt).unwrap_err();
             assert!(
                 matches!(err, ConfigError::UnsafePath { .. }),
                 "expected UnsafePath for `{bad}`, got {err:?}"
@@ -373,26 +941,41 @@ pattern = 'v(\d+\.\d+\.\d+)'
 
     #[test]
     fn parses_changelog_config() {
-        let toml = r#"
-[changelog]
-enabled = false
-dir = "docs/releases"
+        let ctmt = r#"
+changelog: (
+  enabled: false,
+  dir: "docs/releases",
+)
+
+packages: (
+  app: (),
+)
 "#;
-        let cfg = Config::from_toml(toml).unwrap();
+        let cfg = Config::from_ctmt(ctmt).unwrap();
         assert!(!cfg.changelog.enabled);
         assert_eq!(cfg.changelog.dir, PathBuf::from("docs/releases"));
         assert_eq!(cfg.changelog.filename, DEFAULT_CHANGELOG_FILENAME);
         assert_eq!(cfg.changelog.title, DEFAULT_CHANGELOG_TITLE);
+        assert!(!cfg.packages["app"].changelog.enabled);
+        assert_eq!(
+            cfg.packages["app"].changelog.dir,
+            PathBuf::from("docs/releases")
+        );
     }
 
     #[test]
     fn parses_custom_changelog_filename_and_title() {
-        let toml = r#"
-[changelog]
-filename = "{major}.{minor}/{version}.tmt"
-title = "v{version}"
+        let ctmt = r#"
+changelog: (
+  filename: "{major}.{minor}/{version}.tmt",
+  title: "v{version}",
+)
+
+packages: (
+  app: (),
+)
 "#;
-        let cfg = Config::from_toml(toml).unwrap();
+        let cfg = Config::from_ctmt(ctmt).unwrap();
         assert_eq!(cfg.changelog.filename, "{major}.{minor}/{version}.tmt");
         assert_eq!(cfg.changelog.title, "v{version}");
     }
@@ -400,13 +983,18 @@ title = "v{version}"
     #[test]
     fn rejects_empty_changelog_filename() {
         for bad in ["", "   "] {
-            let toml = format!(
+            let ctmt = format!(
                 r#"
-[changelog]
-filename = "{bad}"
+changelog: (
+  filename: "{bad}",
+)
+
+packages: (
+  app: (),
+)
 "#
             );
-            let err = Config::from_toml(&toml).unwrap_err();
+            let err = Config::from_ctmt(&ctmt).unwrap_err();
             assert!(
                 matches!(err, ConfigError::EmptyChangelogFilename),
                 "expected EmptyChangelogFilename for `{bad}`, got {err:?}"
@@ -417,13 +1005,18 @@ filename = "{bad}"
     #[test]
     fn rejects_unsafe_changelog_filename() {
         for bad in ["/etc/passwd", "../outside.tmt", "sub/../../outside.tmt"] {
-            let toml = format!(
+            let ctmt = format!(
                 r#"
-[changelog]
-filename = "{bad}"
+changelog: (
+  filename: "{bad}",
+)
+
+packages: (
+  app: (),
+)
 "#
             );
-            let err = Config::from_toml(&toml).unwrap_err();
+            let err = Config::from_ctmt(&ctmt).unwrap_err();
             assert!(
                 matches!(err, ConfigError::UnsafePath { .. }),
                 "expected UnsafePath for `{bad}`, got {err:?}"
@@ -434,13 +1027,18 @@ filename = "{bad}"
     #[test]
     fn rejects_empty_changelog_title() {
         for bad in ["", "   "] {
-            let toml = format!(
+            let ctmt = format!(
                 r#"
-[changelog]
-title = "{bad}"
+changelog: (
+  title: "{bad}",
+)
+
+packages: (
+  app: (),
+)
 "#
             );
-            let err = Config::from_toml(&toml).unwrap_err();
+            let err = Config::from_ctmt(&ctmt).unwrap_err();
             assert!(
                 matches!(err, ConfigError::EmptyChangelogTitle),
                 "expected EmptyChangelogTitle for `{bad}`, got {err:?}"
@@ -450,24 +1048,34 @@ title = "{bad}"
 
     #[test]
     fn rejects_empty_changelog_dir() {
-        let toml = r#"
-[changelog]
-dir = ""
+        let ctmt = r#"
+changelog: (
+  dir: "",
+)
+
+packages: (
+  app: (),
+)
 "#;
-        let err = Config::from_toml(toml).unwrap_err();
+        let err = Config::from_ctmt(ctmt).unwrap_err();
         assert!(matches!(err, ConfigError::EmptyChangelogDir));
     }
 
     #[test]
     fn rejects_unsafe_changelog_dir() {
         for bad in ["/etc/passwd", "../outside", "sub/../../outside"] {
-            let toml = format!(
+            let ctmt = format!(
                 r#"
-[changelog]
-dir = "{bad}"
+changelog: (
+  dir: "{bad}",
+)
+
+packages: (
+  app: (),
+)
 "#
             );
-            let err = Config::from_toml(&toml).unwrap_err();
+            let err = Config::from_ctmt(&ctmt).unwrap_err();
             assert!(
                 matches!(err, ConfigError::UnsafePath { .. }),
                 "expected UnsafePath for `{bad}`, got {err:?}"
@@ -477,21 +1085,31 @@ dir = "{bad}"
 
     #[test]
     fn rejects_unknown_fields_in_changelog() {
-        let toml = r#"
-[changelog]
-unknown = true
+        let ctmt = r#"
+changelog: (
+  unknown: true,
+)
+
+packages: (
+  app: (),
+)
 "#;
-        let err = Config::from_toml(toml).unwrap_err();
-        assert!(matches!(err, ConfigError::Toml(_)));
+        let err = Config::from_ctmt(ctmt).unwrap_err();
+        assert!(matches!(err, ConfigError::Ctmt(_)));
     }
 
     #[test]
     fn parses_changelog_blueprint() {
-        let toml = r#"
-[changelog]
-blueprint = "tmtroot/changelog/_blueprint.tmt"
+        let ctmt = r#"
+changelog: (
+  blueprint: "tmtroot/changelog/_blueprint.tmt",
+)
+
+packages: (
+  app: (),
+)
 "#;
-        let cfg = Config::from_toml(toml).unwrap();
+        let cfg = Config::from_ctmt(ctmt).unwrap();
         assert_eq!(
             cfg.changelog.blueprint,
             Some(PathBuf::from("tmtroot/changelog/_blueprint.tmt"))
@@ -500,28 +1118,314 @@ blueprint = "tmtroot/changelog/_blueprint.tmt"
 
     #[test]
     fn rejects_empty_changelog_blueprint() {
-        let toml = r#"
-[changelog]
-blueprint = ""
+        let ctmt = r#"
+changelog: (
+  blueprint: "",
+)
+
+packages: (
+  app: (),
+)
 "#;
-        let err = Config::from_toml(toml).unwrap_err();
+        let err = Config::from_ctmt(ctmt).unwrap_err();
         assert!(matches!(err, ConfigError::EmptyChangelogBlueprint));
     }
 
     #[test]
     fn rejects_unsafe_changelog_blueprint() {
         for bad in ["/etc/passwd", "../outside.tmt", "sub/../../outside.tmt"] {
-            let toml = format!(
+            let ctmt = format!(
                 r#"
-[changelog]
-blueprint = "{bad}"
+changelog: (
+  blueprint: "{bad}",
+)
+
+packages: (
+  app: (),
+)
 "#
             );
-            let err = Config::from_toml(&toml).unwrap_err();
+            let err = Config::from_ctmt(&ctmt).unwrap_err();
             assert!(
                 matches!(err, ConfigError::UnsafePath { .. }),
                 "expected UnsafePath for `{bad}`, got {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn parses_multi_package_config_with_defaults_and_inheritance() {
+        let ctmt = r#"
+changelog: (
+  enabled: true,
+  dir: "docs/changelog",
+  filename: "{version}.tmt",
+  title: "Release {version}",
+  blueprint: "docs/_blueprint.tmt",
+)
+
+packages: (
+  cli: (
+    paths: ("crates/cli/**", "Cargo.toml"),
+    cargo_packages: ("my-cli",),
+    version_files: (
+      (
+        path: "README.md",
+        pattern: [my-cli = "<?version(version)>"],
+      ),
+    ),
+  ),
+  web: (
+    tag_prefix: "web@",
+    paths: ("web/**",),
+    cargo_packages: (),
+    changelog: (
+      enabled: false,
+      dir: "web/changelog",
+      title: "Web {version}",
+    ),
+  ),
+)
+"#;
+        let cfg = Config::from_ctmt(ctmt).unwrap();
+        assert_eq!(cfg.packages.len(), 2);
+
+        let cli = &cfg.packages["cli"];
+        assert_eq!(cli.tag_prefix, "cli-v");
+        assert_eq!(cli.paths, vec!["crates/cli/**", "Cargo.toml"]);
+        assert_eq!(cli.cargo_packages, Some(vec!["my-cli".to_string()]));
+        assert_eq!(cli.version_files.len(), 1);
+        assert!(cli.changelog.enabled);
+        assert_eq!(cli.changelog.dir, PathBuf::from("docs/changelog"));
+        assert_eq!(cli.changelog.filename, "{version}.tmt");
+        assert_eq!(cli.changelog.title, "Release {version}");
+        assert_eq!(
+            cli.changelog.blueprint,
+            Some(PathBuf::from("docs/_blueprint.tmt"))
+        );
+
+        let web = &cfg.packages["web"];
+        assert_eq!(web.tag_prefix, "web@");
+        assert_eq!(web.paths, vec!["web/**"]);
+        assert_eq!(web.cargo_packages, Some(vec![]));
+        assert!(web.version_files.is_empty());
+        assert!(!web.changelog.enabled);
+        assert_eq!(web.changelog.dir, PathBuf::from("web/changelog"));
+        assert_eq!(web.changelog.filename, "{version}.tmt");
+        assert_eq!(web.changelog.title, "Web {version}");
+        assert_eq!(
+            web.changelog.blueprint,
+            Some(PathBuf::from("docs/_blueprint.tmt"))
+        );
+    }
+
+    #[test]
+    fn rejects_empty_packages_table() {
+        let ctmt = r#"
+packages: ()
+"#;
+        let err = Config::from_ctmt(ctmt).unwrap_err();
+        assert!(matches!(err, ConfigError::EmptyPackages));
+    }
+
+    #[test]
+    fn rejects_invalid_package_names() {
+        let empty_key = Config::from_ctmt(
+            r#"
+packages: (
+  "": (
+    paths: ("src/**",),
+  ),
+)
+"#,
+        )
+        .unwrap_err();
+        assert!(matches!(empty_key, ConfigError::Ctmt(_)));
+
+        for bad in [" ", "foo bar", "a/b", r"a\b", "..", "a..b", "."] {
+            let escaped = bad.replace('\\', "\\\\");
+            let ctmt = format!(
+                r#"
+packages: (
+  "{escaped}": (
+    paths: ("src/**",),
+  ),
+)
+"#
+            );
+            let err = Config::from_ctmt(&ctmt).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::InvalidPackageName { .. }),
+                "expected InvalidPackageName for `{bad}`, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_empty_tag_prefix() {
+        for bad in ["", "   "] {
+            let ctmt = format!(
+                r#"
+packages: (
+  app: (
+    tag_prefix: "{bad}",
+  ),
+)
+"#
+            );
+            let err = Config::from_ctmt(&ctmt).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::EmptyTagPrefix { .. }),
+                "expected EmptyTagPrefix for `{bad}`, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_tag_prefix() {
+        let ctmt = r#"
+packages: (
+  alpha: (
+    paths: ("alpha/**",),
+  ),
+  beta: (
+    tag_prefix: "alpha-v",
+    paths: ("beta/**",),
+  ),
+)
+"#;
+        let err = Config::from_ctmt(ctmt).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::DuplicateTagPrefix {
+                ref tag_prefix,
+                ..
+            } if tag_prefix == "alpha-v"
+        ));
+    }
+
+    #[test]
+    fn rejects_empty_and_unsafe_package_paths() {
+        let empty = r#"
+packages: (
+  app: (
+    paths: ("",),
+  ),
+)
+"#;
+        assert!(matches!(
+            Config::from_ctmt(empty).unwrap_err(),
+            ConfigError::EmptyPackagePath { .. }
+        ));
+
+        for bad in ["/etc/passwd", "../outside/**", "sub/../../outside"] {
+            let ctmt = format!(
+                r#"
+packages: (
+  app: (
+    paths: ("{bad}",),
+  ),
+)
+"#
+            );
+            let err = Config::from_ctmt(&ctmt).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::UnsafePath { .. }),
+                "expected UnsafePath for `{bad}`, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_empty_cargo_package_entry() {
+        let ctmt = r#"
+packages: (
+  app: (
+    cargo_packages: ("valid-pkg", ""),
+  ),
+)
+"#;
+        let err = Config::from_ctmt(ctmt).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::EmptyCargoPackage {
+                ref package,
+                index: 1,
+            } if package == "app"
+        ));
+    }
+
+    #[test]
+    fn resolves_targets_uniformly_for_single_and_multi_package() {
+        let implicit = Config::default_single();
+        let implicit_targets = implicit.targets();
+        assert_eq!(implicit_targets.len(), 1);
+        assert_eq!(implicit_targets[0].name, DEFAULT_PACKAGE_NAME);
+        assert_eq!(implicit_targets[0].tag_prefix, DEFAULT_TAG_PREFIX);
+        assert!(implicit_targets[0].paths.is_empty());
+        assert_eq!(implicit_targets[0].cargo_packages, None);
+        assert_eq!(implicit.resolve_target(None).unwrap(), implicit_targets[0]);
+        assert_eq!(
+            implicit.resolve_target(Some(DEFAULT_PACKAGE_NAME)).unwrap(),
+            implicit_targets[0]
+        );
+        assert!(matches!(
+            implicit.resolve_target(Some("app")).unwrap_err(),
+            ConfigError::UnknownPackage { ref name } if name == "app"
+        ));
+
+        let single = Config::from_ctmt(
+            r#"
+packages: (
+  app: (
+    paths: ("app/**",),
+  ),
+)
+"#,
+        )
+        .unwrap();
+        let single_targets = single.targets();
+        assert_eq!(single_targets.len(), 1);
+        assert_eq!(single_targets[0].name, "app");
+        assert_eq!(single_targets[0].tag_prefix, DEFAULT_TAG_PREFIX);
+        assert_eq!(single.resolve_target(None).unwrap(), single_targets[0]);
+        assert_eq!(
+            single.resolve_target(Some("app")).unwrap(),
+            single_targets[0]
+        );
+        assert!(matches!(
+            single.resolve_target(Some("missing")).unwrap_err(),
+            ConfigError::UnknownPackage { ref name } if name == "missing"
+        ));
+
+        let multi = Config::from_ctmt(
+            r#"
+packages: (
+  api: (
+    paths: ("api/**",),
+  ),
+  web: (
+    paths: ("web/**",),
+  ),
+)
+"#,
+        )
+        .unwrap();
+        let multi_targets = multi.targets();
+        assert_eq!(multi_targets.len(), 2);
+        assert_eq!(multi_targets[0].name, "api");
+        assert_eq!(multi_targets[0].tag_prefix, "api-v");
+        assert_eq!(multi_targets[1].name, "web");
+        assert_eq!(multi_targets[1].tag_prefix, "web-v");
+
+        assert_eq!(multi.resolve_target(Some("web")).unwrap(), multi_targets[1]);
+        assert!(matches!(
+            multi.resolve_target(None).unwrap_err(),
+            ConfigError::PackageRequired
+        ));
+        assert!(matches!(
+            multi.resolve_target(Some("missing")).unwrap_err(),
+            ConfigError::UnknownPackage { ref name } if name == "missing"
+        ));
     }
 }

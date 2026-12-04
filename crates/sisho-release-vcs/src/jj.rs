@@ -124,7 +124,7 @@ impl Vcs for JjRepo {
         Ok(RepoStatus::Clean)
     }
 
-    fn latest_version_tag(&self) -> Result<Option<Tag>> {
+    fn latest_version_tag(&self, tag_prefix: &str) -> Result<Option<Tag>> {
         let out = self
             .jj(&[
                 "tag",
@@ -133,7 +133,6 @@ impl Vcs for JjRepo {
                 "::@",
                 "-T",
                 r#"json(self) ++ "\n""#,
-                "v*",
             ])
             .context("failed to list jj tags")?;
         let text = std::str::from_utf8(&out).context("jj tag list output is not valid UTF-8")?;
@@ -146,7 +145,7 @@ impl Vcs for JjRepo {
             }
             let tag_json: JjTagJson =
                 serde_json::from_str(trimmed).context("failed to parse jj tag JSON")?;
-            let Some(version) = parse_version_tag(&tag_json.name) else {
+            let Some(version) = parse_version_tag(&tag_json.name, tag_prefix) else {
                 continue;
             };
             candidates.push((version, tag_json));
@@ -171,10 +170,23 @@ impl Vcs for JjRepo {
         }))
     }
 
-    fn commits_since(&self, tag: Option<&Tag>) -> Result<Vec<Commit>> {
-        let revset = match tag {
+    fn commits_since(&self, tag: Option<&Tag>, paths: &[String]) -> Result<Vec<Commit>> {
+        let base_revset = match tag {
             Some(t) => format!(r#"{}..@ ~ (@ & empty() & description(exact:""))"#, t.target),
             None => ALL_COMMITS_REVSET.to_string(),
+        };
+        let revset = if paths.is_empty() {
+            base_revset
+        } else {
+            let file_expr = paths
+                .iter()
+                .map(|p| {
+                    let escaped = p.replace('\\', "\\\\").replace('"', "\\\"");
+                    format!(r#""{escaped}""#)
+                })
+                .collect::<Vec<_>>()
+                .join(" | ");
+            format!("({base_revset}) & files({file_expr})")
         };
 
         let out = self

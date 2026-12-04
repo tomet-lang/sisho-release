@@ -785,6 +785,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "hole-engine"
+version = "0.1.0"
+source = "git+https://github.com/tomet-lang/tomet-hole.git#ccf21d281a5fa99494aaa18b403682b5b3d3b929"
+
+[[package]]
 name = "humansize"
 version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1766,9 +1771,11 @@ dependencies = [
 name = "sisho-release-config"
 version = "0.1.1"
 dependencies = [
- "regex",
- "serde",
- "toml 1.2.3+spec-1.1.0",
+ "hole-engine",
+ "tomet-ast",
+ "tomet-ast-parser",
+ "tomet-hole",
+ "tomet-scalar",
 ]
 
 [[package]]
@@ -1776,7 +1783,7 @@ name = "sisho-release-core"
 version = "0.1.1"
 dependencies = [
  "git-cliff-core",
- "regex",
+ "hole-engine",
  "semver",
  "sisho-release-config",
  "tomet-ast",
@@ -2198,6 +2205,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tomet-hole"
+version = "0.1.0"
+source = "git+https://github.com/tomet-lang/tomet-hole.git#ccf21d281a5fa99494aaa18b403682b5b3d3b929"
+dependencies = [
+ "hole-engine",
+ "tomet-ast",
+ "tomet-ast-parser",
+ "tomet-scalar",
+]
+
+[[package]]
 name = "tomet-id"
 version = "0.5.0"
 source = "git+https://github.com/tomet-lang/tomet.git#31deb47a7b25279587c17bd5e98ec7f4e3d98195"
@@ -2397,12 +2415,10 @@ version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
- "indexmap",
  "serde_core",
  "serde_spanned",
  "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
- "toml_writer",
  "winnow 1.0.5",
 ]
 

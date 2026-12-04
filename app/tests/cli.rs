@@ -251,3 +251,114 @@ fn dry_run_and_execute_release_for_jj_repo() {
         "stderr:\n{dirty_stderr}"
     );
 }
+
+#[test]
+fn multi_package_cli_dry_run_requires_package_on_release_and_releases_selected_package() {
+    let dir = TestRepo::new();
+    dir.run_cmd("git", &["init", "-b", "main"]);
+    dir.run_cmd("git", &["config", "user.name", "Test User"]);
+    dir.run_cmd("git", &["config", "user.email", "test@example.com"]);
+
+    fs::create_dir_all(dir.path().join("crates/core")).unwrap();
+    fs::create_dir_all(dir.path().join("vscode")).unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("crates/core/Cargo.toml"),
+        "[package]\nname = \"core\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("vscode/package.json"),
+        "{\n  \"name\": \"ext\",\n  \"version\": \"0.3.0\"\n}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join(".config/sisho")).unwrap();
+    fs::write(
+        dir.path().join(".config/sisho/release.ctmt"),
+        r#"packages: (
+  core: (
+    paths: ("crates/core/**",)
+    cargo_packages: ("core",)
+    changelog: (
+      dir: "tmtroot/changelog/core"
+    )
+  )
+  vscode: (
+    tag_prefix: "vscode-v"
+    paths: ("vscode/**",)
+    cargo_packages: ()
+    version_files: (
+      (
+        path: "vscode/package.json"
+        pattern: ["version": "<?version(version)>"]
+      )
+    )
+    changelog: (
+      dir: "tmtroot/changelog/vscode"
+    )
+  )
+)
+"#,
+    )
+    .unwrap();
+    dir.run_cmd("git", &["add", "."]);
+    dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+
+    fs::write(dir.path().join("vscode/index.js"), "console.log(1);\n").unwrap();
+    dir.run_cmd("git", &["add", "vscode/index.js"]);
+    dir.run_cmd("git", &["commit", "-m", "feat: add extension entry"]);
+
+    // `--dry-run` without `-p` prints a summary for every configured package.
+    let dry_all = dir.run_sisho_release(&["--dry-run"]);
+    assert!(
+        dry_all.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&dry_all.stderr)
+    );
+    let dry_stdout = String::from_utf8_lossy(&dry_all.stdout);
+    assert!(dry_stdout.contains("package: core"), "stdout:\n{dry_stdout}");
+    assert!(dry_stdout.contains("package: vscode"), "stdout:\n{dry_stdout}");
+    assert!(dry_stdout.contains("next: 0.3.1"), "stdout:\n{dry_stdout}");
+
+    // Running without `--dry-run` and without `-p` fails with an error listing packages.
+    let no_pkg = dir.run_sisho_release(&[]);
+    assert!(!no_pkg.status.success());
+    let no_pkg_stderr = String::from_utf8_lossy(&no_pkg.stderr);
+    assert!(
+        no_pkg_stderr.contains("-p <NAME>")
+            && no_pkg_stderr.contains("core")
+            && no_pkg_stderr.contains("vscode"),
+        "stderr:\n{no_pkg_stderr}"
+    );
+
+    // Running with `-p vscode` releases only `vscode`.
+    let exec = dir.run_sisho_release(&["-p", "vscode"]);
+    assert!(
+        exec.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&exec.stderr)
+    );
+    let exec_stdout = String::from_utf8_lossy(&exec.stdout);
+    assert!(
+        exec_stdout.contains("released vscode-v0.3.1"),
+        "stdout:\n{exec_stdout}"
+    );
+    assert!(
+        exec_stdout.contains("commit: chore(release): vscode-v0.3.1"),
+        "stdout:\n{exec_stdout}"
+    );
+    assert!(
+        fs::read_to_string(dir.path().join("vscode/package.json"))
+            .unwrap()
+            .contains("\"version\": \"0.3.1\"")
+    );
+    assert!(
+        fs::read_to_string(dir.path().join("crates/core/Cargo.toml"))
+            .unwrap()
+            .contains("version = \"0.1.0\"")
+    );
+}

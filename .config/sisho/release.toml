@@ -1,6 +1,0 @@
-[[version_files]]
-path = "nix/pkgs/sisho-release.nix"
-pattern = 'version = "(?<version>[^"]+)";'
-
-[changelog]
-blueprint = "tmtroot/schema/changelog.blueprint.tmt"

@@ -35,12 +35,12 @@ impl fmt::Display for VcsKind {
     }
 }
 
-/// A `v*` semver release tag reachable from the current revision.
+/// A semver release tag reachable from the current revision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tag {
-    /// Full tag name, e.g. `"v0.5.0"`.
+    /// Full tag name, e.g. `"v0.5.0"` or `"vscode-v0.5.0"`.
     pub name: String,
-    /// Parsed semantic version without the leading `v`.
+    /// Parsed semantic version without the tag prefix.
     pub version: Version,
     /// Target commit identifier for unambiguous revset/range queries.
     pub target: String,
@@ -82,12 +82,16 @@ pub trait Vcs {
     /// Check whether the repository is in a releasable state.
     fn status(&self) -> Result<RepoStatus>;
 
-    /// Find the highest `v*` semver tag reachable from the current revision.
-    fn latest_version_tag(&self) -> Result<Option<Tag>>;
+    /// Find the highest semver tag matching `{tag_prefix}<semver>` reachable
+    /// from the current revision.
+    fn latest_version_tag(&self, tag_prefix: &str) -> Result<Option<Tag>>;
 
     /// Read commits since `tag` (or all reachable commits when `tag` is `None`),
     /// ordered from newest to oldest.
-    fn commits_since(&self, tag: Option<&Tag>) -> Result<Vec<Commit>>;
+    ///
+    /// When `paths` is non-empty, only commits touching at least one of the
+    /// given paths or path globs are returned.
+    fn commits_since(&self, tag: Option<&Tag>, paths: &[String]) -> Result<Vec<Commit>>;
 
     /// Return `true` if `tag_name` already exists in the repository.
     fn tag_exists(&self, tag_name: &str) -> Result<bool>;
@@ -161,9 +165,10 @@ pub fn open(path: &Path) -> Result<Box<dyn Vcs>> {
     }
 }
 
-/// Parse a `v*` tag name into a [`Version`], returning `None` for non-semver tags.
-pub(crate) fn parse_version_tag(name: &str) -> Option<Version> {
-    let raw = name.trim().strip_prefix('v')?;
+/// Parse a `{tag_prefix}<semver>` tag name into a [`Version`], returning `None`
+/// if it does not start with `tag_prefix` or is not valid semver.
+pub(crate) fn parse_version_tag(name: &str, tag_prefix: &str) -> Option<Version> {
+    let raw = name.trim().strip_prefix(tag_prefix)?;
     Version::parse(raw).ok()
 }
 
@@ -249,7 +254,11 @@ mod tests {
     }
 
     fn git_commit(dir: &TestRepo, file: &str, content: &str, message: &str) {
-        fs::write(dir.path().join(file), content).unwrap();
+        let path = dir.path().join(file);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, content).unwrap();
         dir.run_cmd("git", &["add", file]);
         dir.run_cmd("git", &["commit", "-m", message]);
     }
@@ -283,20 +292,30 @@ mod tests {
     }
 
     fn jj_commit(dir: &TestRepo, file: &str, content: &str, message: &str) {
-        fs::write(dir.path().join(file), content).unwrap();
+        let path = dir.path().join(file);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, content).unwrap();
         dir.run_cmd("jj", &["commit", "--no-pager", "-m", message]);
     }
 
     #[test]
     fn parse_version_tag_valid_and_invalid() {
-        assert_eq!(parse_version_tag("v0.1.0"), Some(Version::new(0, 1, 0)));
+        assert_eq!(parse_version_tag("v0.1.0", "v"), Some(Version::new(0, 1, 0)));
         assert_eq!(
-            parse_version_tag("v1.2.3-rc.1"),
+            parse_version_tag("v1.2.3-rc.1", "v"),
             Some(Version::parse("1.2.3-rc.1").unwrap())
         );
-        assert_eq!(parse_version_tag("0.1.0"), None);
-        assert_eq!(parse_version_tag("v-notes"), None);
-        assert_eq!(parse_version_tag("v1.2"), None);
+        assert_eq!(
+            parse_version_tag("vscode-v0.4.0", "vscode-v"),
+            Some(Version::new(0, 4, 0))
+        );
+        assert_eq!(parse_version_tag("vscode-v0.4.0", "v"), None);
+        assert_eq!(parse_version_tag("0.1.0", ""), Some(Version::new(0, 1, 0)));
+        assert_eq!(parse_version_tag("0.1.0", "v"), None);
+        assert_eq!(parse_version_tag("v-notes", "v"), None);
+        assert_eq!(parse_version_tag("v1.2", "v"), None);
     }
 
     #[test]
@@ -305,8 +324,8 @@ mod tests {
         let repo = open(dir.path()).unwrap();
         assert_eq!(repo.kind(), VcsKind::Git);
         assert!(repo.status().unwrap().is_clean());
-        assert_eq!(repo.latest_version_tag().unwrap(), None);
-        assert!(repo.commits_since(None).unwrap().is_empty());
+        assert_eq!(repo.latest_version_tag("v").unwrap(), None);
+        assert!(repo.commits_since(None, &[]).unwrap().is_empty());
     }
 
     #[test]
@@ -328,15 +347,15 @@ mod tests {
         assert_eq!(repo.kind(), VcsKind::Git);
         assert!(repo.status().unwrap().is_clean());
 
-        let tag = repo.latest_version_tag().unwrap().unwrap();
+        let tag = repo.latest_version_tag("v").unwrap().unwrap();
         assert_eq!(tag.name, "v0.10.0");
         assert_eq!(tag.version, Version::new(0, 10, 0));
 
-        let commits = repo.commits_since(Some(&tag)).unwrap();
+        let commits = repo.commits_since(Some(&tag), &[]).unwrap();
         assert_eq!(commits.len(), 1);
         assert!(commits[0].message.contains("BREAKING CHANGE: api changed"));
 
-        let all_commits = repo.commits_since(None).unwrap();
+        let all_commits = repo.commits_since(None, &[]).unwrap();
         assert_eq!(all_commits.len(), 3);
 
         // Untracked file makes git working tree dirty.
@@ -350,8 +369,8 @@ mod tests {
         let repo = open(dir.path()).unwrap();
         assert_eq!(repo.kind(), VcsKind::Jj);
         assert!(repo.status().unwrap().is_clean());
-        assert_eq!(repo.latest_version_tag().unwrap(), None);
-        assert!(repo.commits_since(None).unwrap().is_empty());
+        assert_eq!(repo.latest_version_tag("v").unwrap(), None);
+        assert!(repo.commits_since(None, &[]).unwrap().is_empty());
     }
 
     #[test]
@@ -373,15 +392,15 @@ mod tests {
         assert_eq!(repo.kind(), VcsKind::Jj);
         assert!(repo.status().unwrap().is_clean());
 
-        let tag = repo.latest_version_tag().unwrap().unwrap();
+        let tag = repo.latest_version_tag("v").unwrap().unwrap();
         assert_eq!(tag.name, "v0.10.0");
         assert_eq!(tag.version, Version::new(0, 10, 0));
 
-        let commits = repo.commits_since(Some(&tag)).unwrap();
+        let commits = repo.commits_since(Some(&tag), &[]).unwrap();
         assert_eq!(commits.len(), 1);
         assert!(commits[0].message.contains("BREAKING CHANGE: api changed"));
 
-        let all_commits = repo.commits_since(None).unwrap();
+        let all_commits = repo.commits_since(None, &[]).unwrap();
         assert_eq!(all_commits.len(), 3);
 
         // Uncommitted file change in `@` makes jj dirty.
@@ -415,9 +434,9 @@ mod tests {
 
         assert!(repo.tag_exists("v0.1.1").unwrap());
         assert!(repo.status().unwrap().is_clean());
-        let tag = repo.latest_version_tag().unwrap().unwrap();
+        let tag = repo.latest_version_tag("v").unwrap().unwrap();
         assert_eq!(tag.name, "v0.1.1");
-        assert!(repo.commits_since(Some(&tag)).unwrap().is_empty());
+        assert!(repo.commits_since(Some(&tag), &[]).unwrap().is_empty());
 
         let err = repo
             .commit_and_tag("chore(release): v0.1.1", "v0.1.1", &[])
@@ -443,14 +462,155 @@ mod tests {
 
         assert!(repo.tag_exists("v0.1.1").unwrap());
         assert!(repo.status().unwrap().is_clean());
-        let tag = repo.latest_version_tag().unwrap().unwrap();
+        let tag = repo.latest_version_tag("v").unwrap().unwrap();
         assert_eq!(tag.name, "v0.1.1");
-        assert!(repo.commits_since(Some(&tag)).unwrap().is_empty());
+        assert!(repo.commits_since(Some(&tag), &[]).unwrap().is_empty());
 
         let err = repo
             .commit_and_tag("chore(release): v0.1.1", "v0.1.1", &[])
             .unwrap_err();
         assert!(err.to_string().contains("already exists"));
+    }
+
+    #[test]
+    fn git_latest_version_tag_with_custom_prefixes() {
+        let dir = init_git_repo();
+        git_commit(&dir, "a.txt", "1", "feat: init");
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        dir.run_cmd("git", &["tag", "vscode-v0.2.0"]);
+        git_commit(&dir, "vscode/pkg.json", "{}", "feat(vscode): update");
+        dir.run_cmd("git", &["tag", "vscode-v0.10.0"]);
+        dir.run_cmd("git", &["tag", "vscode-v-ignored"]);
+        git_commit(&dir, "lsp/Cargo.toml", "", "feat(lsp): release");
+        dir.run_cmd("git", &["tag", "lsp-v1.0.0"]);
+
+        let repo = open(dir.path()).unwrap();
+        assert_eq!(
+            repo.latest_version_tag("v").unwrap().unwrap().name,
+            "v0.1.0"
+        );
+        assert_eq!(
+            repo.latest_version_tag("vscode-v").unwrap().unwrap().name,
+            "vscode-v0.10.0"
+        );
+        assert_eq!(
+            repo.latest_version_tag("lsp-v").unwrap().unwrap().name,
+            "lsp-v1.0.0"
+        );
+        assert_eq!(repo.latest_version_tag("other-v").unwrap(), None);
+    }
+
+    #[test]
+    fn jj_latest_version_tag_with_custom_prefixes() {
+        let dir = init_jj_repo();
+        jj_commit(&dir, "a.txt", "1", "feat: init");
+        dir.run_cmd("jj", &["tag", "set", "--no-pager", "v0.1.0", "-r", "@-"]);
+        dir.run_cmd(
+            "jj",
+            &["tag", "set", "--no-pager", "vscode-v0.2.0", "-r", "@-"],
+        );
+        jj_commit(&dir, "vscode/pkg.json", "{}", "feat(vscode): update");
+        dir.run_cmd(
+            "jj",
+            &["tag", "set", "--no-pager", "vscode-v0.10.0", "-r", "@-"],
+        );
+        dir.run_cmd(
+            "jj",
+            &["tag", "set", "--no-pager", "vscode-v-ignored", "-r", "@-"],
+        );
+        jj_commit(&dir, "lsp/Cargo.toml", "", "feat(lsp): release");
+        dir.run_cmd(
+            "jj",
+            &["tag", "set", "--no-pager", "lsp-v1.0.0", "-r", "@-"],
+        );
+
+        let repo = open(dir.path()).unwrap();
+        assert_eq!(
+            repo.latest_version_tag("v").unwrap().unwrap().name,
+            "v0.1.0"
+        );
+        assert_eq!(
+            repo.latest_version_tag("vscode-v").unwrap().unwrap().name,
+            "vscode-v0.10.0"
+        );
+        assert_eq!(
+            repo.latest_version_tag("lsp-v").unwrap().unwrap().name,
+            "lsp-v1.0.0"
+        );
+        assert_eq!(repo.latest_version_tag("other-v").unwrap(), None);
+    }
+
+    #[test]
+    fn git_commits_since_filtered_by_paths() {
+        let dir = init_git_repo();
+        git_commit(&dir, "README.md", "hello", "docs: readme");
+        git_commit(&dir, "vscode/a.txt", "1", "feat(vscode): a");
+        dir.run_cmd("git", &["tag", "vscode-v0.1.0"]);
+        git_commit(&dir, "vscode-other/b.txt", "1", "feat(other): b");
+        git_commit(&dir, "lsp/c.txt", "1", "feat(lsp): c");
+        git_commit(&dir, "vscode/sub/d.txt", "1", "fix(vscode): nested d");
+
+        let repo = open(dir.path()).unwrap();
+        let vscode_tag = repo.latest_version_tag("vscode-v").unwrap().unwrap();
+
+        let all_vscode = repo
+            .commits_since(None, &["vscode/**".to_string()])
+            .unwrap();
+        let all_vscode_msgs: Vec<_> = all_vscode.iter().map(|c| c.message.as_str()).collect();
+        assert_eq!(
+            all_vscode_msgs,
+            vec!["fix(vscode): nested d", "feat(vscode): a"]
+        );
+
+        let since_vscode = repo
+            .commits_since(Some(&vscode_tag), &["vscode/**".to_string()])
+            .unwrap();
+        let since_vscode_msgs: Vec<_> = since_vscode.iter().map(|c| c.message.as_str()).collect();
+        assert_eq!(since_vscode_msgs, vec!["fix(vscode): nested d"]);
+
+        let multi = repo
+            .commits_since(None, &["lsp/**".to_string(), "README.md".to_string()])
+            .unwrap();
+        let multi_msgs: Vec<_> = multi.iter().map(|c| c.message.as_str()).collect();
+        assert_eq!(multi_msgs, vec!["feat(lsp): c", "docs: readme"]);
+    }
+
+    #[test]
+    fn jj_commits_since_filtered_by_paths() {
+        let dir = init_jj_repo();
+        jj_commit(&dir, "README.md", "hello", "docs: readme");
+        jj_commit(&dir, "vscode/a.txt", "1", "feat(vscode): a");
+        dir.run_cmd(
+            "jj",
+            &["tag", "set", "--no-pager", "vscode-v0.1.0", "-r", "@-"],
+        );
+        jj_commit(&dir, "vscode-other/b.txt", "1", "feat(other): b");
+        jj_commit(&dir, "lsp/c.txt", "1", "feat(lsp): c");
+        jj_commit(&dir, "vscode/sub/d.txt", "1", "fix(vscode): nested d");
+
+        let repo = open(dir.path()).unwrap();
+        let vscode_tag = repo.latest_version_tag("vscode-v").unwrap().unwrap();
+
+        let all_vscode = repo
+            .commits_since(None, &["vscode/**".to_string()])
+            .unwrap();
+        let all_vscode_msgs: Vec<_> = all_vscode.iter().map(|c| c.message.as_str()).collect();
+        assert_eq!(
+            all_vscode_msgs,
+            vec!["fix(vscode): nested d", "feat(vscode): a"]
+        );
+
+        let since_vscode = repo
+            .commits_since(Some(&vscode_tag), &["vscode/**".to_string()])
+            .unwrap();
+        let since_vscode_msgs: Vec<_> = since_vscode.iter().map(|c| c.message.as_str()).collect();
+        assert_eq!(since_vscode_msgs, vec!["fix(vscode): nested d"]);
+
+        let multi = repo
+            .commits_since(None, &["lsp/**".to_string(), "README.md".to_string()])
+            .unwrap();
+        let multi_msgs: Vec<_> = multi.iter().map(|c| c.message.as_str()).collect();
+        assert_eq!(multi_msgs, vec!["feat(lsp): c", "docs: readme"]);
     }
 
     #[cfg(unix)]

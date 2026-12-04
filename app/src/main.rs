@@ -32,11 +32,27 @@ fn run() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
-    if cli.dry_run {
-        let plan = sisho_release_run::plan(&cli.path, cli.release_version.as_deref())?;
+    if cli.dry_run && cli.package.is_none() && cli.release_version.is_none() {
+        let plans = sisho_release_run::plan_all(&cli.path)?;
+        for (i, plan) in plans.iter().enumerate() {
+            if i > 0 {
+                println!();
+            }
+            println!("{plan}");
+        }
+    } else if cli.dry_run {
+        let plan = sisho_release_run::plan(
+            &cli.path,
+            cli.package.as_deref(),
+            cli.release_version.as_deref(),
+        )?;
         println!("{plan}");
     } else {
-        let summary = sisho_release_run::release(&cli.path, cli.release_version.as_deref())?;
+        let summary = sisho_release_run::release(
+            &cli.path,
+            cli.package.as_deref(),
+            cli.release_version.as_deref(),
+        )?;
         println!("{summary}");
     }
     Ok(ExitCode::SUCCESS)

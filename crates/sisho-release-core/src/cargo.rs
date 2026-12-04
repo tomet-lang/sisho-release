@@ -76,6 +76,18 @@ pub fn package_name(manifest_toml: &str) -> Result<Option<String>, CargoError> {
         .map(str::to_owned))
 }
 
+/// Returns `true` when `[package].version` inherits from the workspace (`version.workspace = true`).
+pub fn has_workspace_inherited_version(manifest_toml: &str) -> Result<bool, CargoError> {
+    let doc: DocumentMut = manifest_toml.parse().map_err(CargoError::Toml)?;
+    Ok(doc
+        .get("package")
+        .and_then(|p| p.get("version"))
+        .and_then(|v| v.as_table_like())
+        .and_then(|t| t.get("workspace"))
+        .and_then(|w| w.as_bool())
+        == Some(true))
+}
+
 /// Reads `[workspace].members` and `[workspace].exclude` from a `Cargo.toml` document.
 pub fn workspace_members(manifest_toml: &str) -> Result<WorkspaceMembers, CargoError> {
     let doc: DocumentMut = manifest_toml.parse().map_err(CargoError::Toml)?;
@@ -416,5 +428,20 @@ checksum = "def"
         assert!(!glob_match("crate-?", "crate-ab"));
         assert!(glob_match("exact", "exact"));
         assert!(!glob_match("exact", "other"));
+    }
+
+    #[test]
+    fn detects_workspace_inherited_version() {
+        let dotted = "[package]\nname = \"a\"\nversion.workspace = true\n";
+        assert!(has_workspace_inherited_version(dotted).unwrap());
+
+        let inline = "[package]\nname = \"a\"\nversion = { workspace = true }\n";
+        assert!(has_workspace_inherited_version(inline).unwrap());
+
+        let explicit = "[package]\nname = \"a\"\nversion = \"0.1.0\"\n";
+        assert!(!has_workspace_inherited_version(explicit).unwrap());
+
+        let ws_only = "[workspace.package]\nversion = \"0.1.0\"\n";
+        assert!(!has_workspace_inherited_version(ws_only).unwrap());
     }
 }

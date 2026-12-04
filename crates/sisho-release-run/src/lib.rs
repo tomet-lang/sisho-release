@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use semver::Version;
+use sisho_release_config::ReleaseTarget;
 use sisho_release_core::FileUpdate;
 use sisho_release_vcs::{self as vcs, RepoStatus, Vcs, VcsKind};
 
@@ -20,11 +21,14 @@ use sisho_release_vcs::{self as vcs, RepoStatus, Vcs, VcsKind};
 pub enum CurrentSource {
     Tag(String),
     CargoToml,
+    VersionFile(PathBuf),
 }
 
 /// Planned release summary produced from the repository state and commits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleasePlan {
+    pub package: String,
+    pub tag_prefix: String,
     pub vcs: VcsKind,
     pub status: RepoStatus,
     pub current: Option<(Version, CurrentSource)>,
@@ -35,6 +39,7 @@ pub struct ReleasePlan {
 
 impl fmt::Display for ReleasePlan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "package: {}", self.package)?;
         writeln!(f, "vcs: {}", self.vcs)?;
         match &self.status {
             RepoStatus::Clean => writeln!(f, "status: clean")?,
@@ -43,9 +48,21 @@ impl fmt::Display for ReleasePlan {
         match &self.current {
             Some((ver, CurrentSource::Tag(tag))) => writeln!(f, "current: {ver} (tag {tag})")?,
             Some((ver, CurrentSource::CargoToml)) => {
-                writeln!(f, "current: {ver} (from Cargo.toml; no v* tag)")?;
+                writeln!(
+                    f,
+                    "current: {ver} (from Cargo.toml; no {}* tag)",
+                    self.tag_prefix
+                )?;
             }
-            None => writeln!(f, "current: none (no v* tag)")?,
+            Some((ver, CurrentSource::VersionFile(path))) => {
+                writeln!(
+                    f,
+                    "current: {ver} (from {}; no {}* tag)",
+                    path.display(),
+                    self.tag_prefix
+                )?;
+            }
+            None => writeln!(f, "current: none (no {}* tag)", self.tag_prefix)?,
         }
         writeln!(f, "commits: {}", self.commit_count)?;
         match &self.next {
@@ -92,29 +109,90 @@ impl fmt::Display for ReleaseSummary {
 }
 
 /// Plans a release for the repository at `path` without modifying it.
-pub fn plan(path: &Path, requested_version: Option<&str>) -> Result<ReleasePlan> {
+pub fn plan(
+    path: &Path,
+    package: Option<&str>,
+    requested_version: Option<&str>,
+) -> Result<ReleasePlan> {
     let repo = vcs::open(path)?;
-    plan_with_repo(repo.as_ref(), requested_version)
+    plan_with_repo(repo.as_ref(), package, requested_version)
+}
+
+/// Plans releases for all configured targets at `path` without modifying the repository.
+pub fn plan_all(path: &Path) -> Result<Vec<ReleasePlan>> {
+    let repo = vcs::open(path)?;
+    plan_all_with_repo(repo.as_ref())
 }
 
 /// Plans and executes a release for the repository at `path`.
-pub fn release(path: &Path, requested_version: Option<&str>) -> Result<ReleaseSummary> {
+pub fn release(
+    path: &Path,
+    package: Option<&str>,
+    requested_version: Option<&str>,
+) -> Result<ReleaseSummary> {
     let repo = vcs::open(path)?;
-    let plan = plan_with_repo(repo.as_ref(), requested_version)?;
+    let plan = plan_with_repo(repo.as_ref(), package, requested_version)?;
     execute_release(repo.as_ref(), &plan)
 }
 
 /// Plans a release against an already-opened repository handle.
-pub fn plan_with_repo(repo: &dyn Vcs, requested_version: Option<&str>) -> Result<ReleasePlan> {
+pub fn plan_with_repo(
+    repo: &dyn Vcs,
+    package: Option<&str>,
+    requested_version: Option<&str>,
+) -> Result<ReleasePlan> {
     let config = files::load_config(repo.root())?;
+    let target = match config.resolve_target(package) {
+        Ok(target) => target,
+        Err(sisho_release_config::ConfigError::PackageRequired) => {
+            let available: Vec<&str> = config.packages.keys().map(String::as_str).collect();
+            bail!(
+                "multiple packages configured; specify one with -p <NAME> (available: {})",
+                available.join(", ")
+            );
+        }
+        Err(err) => return Err(err.into()),
+    };
+    plan_target(repo, &target, requested_version)
+}
+
+/// Plans releases for all configured targets against an already-opened repository handle.
+pub fn plan_all_with_repo(repo: &dyn Vcs) -> Result<Vec<ReleasePlan>> {
+    let config = files::load_config(repo.root())?;
+    config
+        .targets()
+        .iter()
+        .map(|target| plan_target(repo, target, None))
+        .collect()
+}
+
+fn plan_target(
+    repo: &dyn Vcs,
+    target: &ReleaseTarget<'_>,
+    requested_version: Option<&str>,
+) -> Result<ReleasePlan> {
     let status = repo.status()?;
-    let latest_tag = repo.latest_version_tag()?;
-    let commits = repo.commits_since(latest_tag.as_ref())?;
+    let latest_tag = repo.latest_version_tag(target.tag_prefix)?;
+    let commits = repo.commits_since(latest_tag.as_ref(), target.paths)?;
 
     let current = match &latest_tag {
         Some(tag) => Some((tag.version.clone(), CurrentSource::Tag(tag.name.clone()))),
         None if requested_version.is_none() => {
-            files::read_cargo_version(repo.root())?.map(|v| (v, CurrentSource::CargoToml))
+            let cargo_ver = match target.cargo_packages {
+                None => files::read_cargo_version(repo.root())?,
+                Some(pkgs) if !pkgs.is_empty() => {
+                    files::read_target_cargo_version(repo.root(), &pkgs[0])?
+                }
+                Some(_) => None,
+            };
+            if let Some(ver) = cargo_ver {
+                Some((ver, CurrentSource::CargoToml))
+            } else if let Some(first_vf) = target.version_files.first() {
+                let ver = files::read_version_file_version(repo.root(), first_vf)?;
+                Some((ver, CurrentSource::VersionFile(first_vf.path.clone())))
+            } else {
+                None
+            }
         }
         None => None,
     };
@@ -136,16 +214,16 @@ pub fn plan_with_repo(repo: &dyn Vcs, requested_version: Option<&str>) -> Result
 
     let updates = match &next {
         Some(next_ver) => {
-            let mut updates = files::plan_file_updates(repo.root(), &config, next_ver)?;
-            if config.changelog.enabled {
+            let mut updates = files::plan_file_updates(repo.root(), target, next_ver)?;
+            if target.changelog.enabled {
                 let today = today_utc()?;
-                let tomet_config = load_tomet_config(repo.root(), &config.changelog.dir);
+                let tomet_config = load_tomet_config(repo.root(), &target.changelog.dir);
                 let path = sisho_release_core::changelog::page_path(
-                    &config.changelog.dir,
-                    &config.changelog.filename,
+                    &target.changelog.dir,
+                    &target.changelog.filename,
                     next_ver,
                 );
-                let content = if let Some(blueprint_rel) = &config.changelog.blueprint {
+                let content = if let Some(blueprint_rel) = &target.changelog.blueprint {
                     let blueprint_path = repo.root().join(blueprint_rel);
                     let blueprint_src = fs::read_to_string(&blueprint_path).with_context(|| {
                         format!(
@@ -170,7 +248,7 @@ pub fn plan_with_repo(repo: &dyn Vcs, requested_version: Option<&str>) -> Result
                 } else {
                     sisho_release_core::changelog::render_page(
                         next_ver,
-                        &config.changelog.title,
+                        &target.changelog.title,
                         Some(&today),
                         commits.iter().map(|c| c.message.as_str()),
                         &tomet_config,
@@ -184,6 +262,8 @@ pub fn plan_with_repo(repo: &dyn Vcs, requested_version: Option<&str>) -> Result
     };
 
     Ok(ReleasePlan {
+        package: target.name.to_owned(),
+        tag_prefix: target.tag_prefix.to_owned(),
         vcs: repo.kind(),
         status,
         current,
@@ -203,7 +283,7 @@ pub fn execute_release(repo: &dyn Vcs, release_plan: &ReleasePlan) -> Result<Rel
         bail!("nothing to release: no commits since the last release require a version bump");
     };
 
-    let tag_name = format!("v{next}");
+    let tag_name = format!("{}{next}", release_plan.tag_prefix);
     if repo.tag_exists(&tag_name)? {
         bail!("cannot release: tag `{tag_name}` already exists");
     }
@@ -402,10 +482,17 @@ mod tests {
         )
         .unwrap();
         fs::write(
-            dir.join("sisho-release.toml"),
-            r#"[[version_files]]
-path = "package.json"
-pattern = '"version":\s*"(?<version>[^"]+)"'
+            dir.join("sisho-release.ctmt"),
+            r#"packages: (
+  demo: (
+    version_files: (
+      (
+        path: "package.json"
+        pattern: ["version": "<?version(version)>"]
+      )
+    )
+  )
+)
 "#,
         )
         .unwrap();
@@ -423,7 +510,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
             "refactor: rewrite core\n\nBREAKING CHANGE: removed old API",
         );
 
-        let release_plan = plan(dir.path(), None).unwrap();
+        let release_plan = plan(dir.path(), None, None).unwrap();
         assert_eq!(release_plan.vcs, VcsKind::Git);
         assert!(release_plan.status.is_clean());
         assert_eq!(
@@ -440,10 +527,10 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         git_commit(&dir, "a.txt", "1", "feat: init");
         dir.run_cmd("git", &["tag", "v0.5.0"]);
 
-        let ok_plan = plan(dir.path(), Some("v0.6.0")).unwrap();
+        let ok_plan = plan(dir.path(), None, Some("v0.6.0")).unwrap();
         assert_eq!(ok_plan.next, Some(Version::new(0, 6, 0)));
 
-        let err = plan(dir.path(), Some("0.5.0")).unwrap_err();
+        let err = plan(dir.path(), None, Some("0.5.0")).unwrap_err();
         assert!(err.to_string().contains("not newer"));
     }
 
@@ -457,7 +544,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
             "feat: add feature",
         );
 
-        let release_plan = plan(dir.path(), None).unwrap();
+        let release_plan = plan(dir.path(), None, None).unwrap();
         assert_eq!(
             release_plan.current,
             Some((Version::new(0, 2, 0), CurrentSource::CargoToml))
@@ -466,7 +553,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         assert_eq!(release_plan.next, Some(Version::new(0, 2, 1)));
 
         // Explicit version on an untagged repo is allowed even if equal to Cargo.toml.
-        let initial = plan(dir.path(), Some("0.2.0")).unwrap();
+        let initial = plan(dir.path(), None, Some("0.2.0")).unwrap();
         assert_eq!(initial.current, None);
         assert_eq!(initial.next, Some(Version::new(0, 2, 0)));
         // Cargo.toml already has 0.2.0, so only the changelog page is planned.
@@ -517,10 +604,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         )
         .unwrap();
         fs::write(
-            dir.path().join("sisho-release.toml"),
-            r#"[[version_files]]
-path = "package.json"
-pattern = '"version":\s*"(?<version>[^"]+)"'
+            dir.path().join("sisho-release.ctmt"),
+            r#"packages: (
+  demo: (
+    version_files: (
+      (
+        path: "package.json"
+        pattern: ["version": "<?version(version)>"]
+      )
+    )
+  )
+)
 "#,
         )
         .unwrap();
@@ -529,7 +623,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         dir.run_cmd("git", &["tag", "v0.1.0"]);
         git_commit(&dir, "README.md", "hello", "feat: add widget");
 
-        let release_plan = plan(dir.path(), None).unwrap();
+        let release_plan = plan(dir.path(), None, None).unwrap();
         assert_eq!(release_plan.next, Some(Version::new(0, 1, 1)));
 
         let paths: Vec<PathBuf> = release_plan
@@ -578,7 +672,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         git_commit(&dir, "README.md", "hello", "feat: add widget");
 
         let repo = vcs::open(dir.path()).unwrap();
-        let release_plan = plan_with_repo(repo.as_ref(), None).unwrap();
+        let release_plan = plan_with_repo(repo.as_ref(), None, None).unwrap();
         let summary = execute_release(repo.as_ref(), &release_plan).unwrap();
 
         assert_eq!(summary.tag, "v0.1.1");
@@ -630,7 +724,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         let tag_sha = dir.run_cmd_stdout("git", &["rev-parse", "v0.1.1"]);
         assert_eq!(head_sha, tag_sha);
 
-        let next_plan = plan(dir.path(), None).unwrap();
+        let next_plan = plan(dir.path(), None, None).unwrap();
         assert_eq!(next_plan.commit_count, 0);
         assert_eq!(next_plan.next, None);
     }
@@ -645,7 +739,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         dir.run_cmd("jj", &["commit", "--no-pager", "-m", "feat: add widget"]);
 
         let repo = vcs::open(dir.path()).unwrap();
-        let release_plan = plan_with_repo(repo.as_ref(), None).unwrap();
+        let release_plan = plan_with_repo(repo.as_ref(), None, None).unwrap();
         let summary = execute_release(repo.as_ref(), &release_plan).unwrap();
 
         assert_eq!(summary.tag, "v0.1.1");
@@ -677,7 +771,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         );
 
         assert!(repo.status().unwrap().is_clean());
-        let tag = repo.latest_version_tag().unwrap().unwrap();
+        let tag = repo.latest_version_tag("v").unwrap().unwrap();
         assert_eq!(tag.name, "v0.1.1");
 
         let parent_desc = dir.run_cmd_stdout(
@@ -707,7 +801,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         );
         assert!(changelog.contains("add widget"), "changelog:\n{changelog}");
 
-        let next_plan = plan(dir.path(), None).unwrap();
+        let next_plan = plan(dir.path(), None, None).unwrap();
         assert_eq!(next_plan.commit_count, 0);
         assert_eq!(next_plan.next, None);
     }
@@ -725,7 +819,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         fs::write(dir.path().join("scratch.txt"), "wip").unwrap();
 
         let repo = vcs::open(dir.path()).unwrap();
-        let release_plan = plan_with_repo(repo.as_ref(), None).unwrap();
+        let release_plan = plan_with_repo(repo.as_ref(), None, None).unwrap();
         let err = execute_release(repo.as_ref(), &release_plan).unwrap_err();
         assert!(err.to_string().contains("cannot release"));
 
@@ -755,7 +849,7 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         git_commit(&dir, "README.md", "hello", "feat: main feature");
 
         let repo = vcs::open(dir.path()).unwrap();
-        let release_plan = plan_with_repo(repo.as_ref(), Some("0.2.0")).unwrap();
+        let release_plan = plan_with_repo(repo.as_ref(), None, Some("0.2.0")).unwrap();
         let err = execute_release(repo.as_ref(), &release_plan).unwrap_err();
         assert!(err.to_string().contains("already exists"));
 
@@ -778,9 +872,14 @@ pattern = '"version":\s*"(?<version>[^"]+)"'
         let dir = init_git();
         setup_sample_project(dir.path());
         fs::write(
-            dir.path().join("sisho-release.toml"),
-            r#"[changelog]
-enabled = false
+            dir.path().join("sisho-release.ctmt"),
+            r#"changelog: (
+  enabled: false
+)
+
+packages: (
+  demo: ()
+)
 "#,
         )
         .unwrap();
@@ -790,7 +889,7 @@ enabled = false
         git_commit(&dir, "README.md", "hello", "feat: add widget");
 
         let repo = vcs::open(dir.path()).unwrap();
-        let release_plan = plan_with_repo(repo.as_ref(), None).unwrap();
+        let release_plan = plan_with_repo(repo.as_ref(), None, None).unwrap();
         assert_eq!(
             release_plan
                 .updates
@@ -813,9 +912,14 @@ enabled = false
         let dir = init_git();
         setup_sample_project(dir.path());
         fs::write(
-            dir.path().join("sisho-release.toml"),
-            r#"[changelog]
-dir = "changelogs"
+            dir.path().join("sisho-release.ctmt"),
+            r#"changelog: (
+  dir: "changelogs"
+)
+
+packages: (
+  demo: ()
+)
 "#,
         )
         .unwrap();
@@ -825,7 +929,7 @@ dir = "changelogs"
         git_commit(&dir, "README.md", "hello", "feat: custom dir");
 
         let repo = vcs::open(dir.path()).unwrap();
-        let release_plan = plan_with_repo(repo.as_ref(), None).unwrap();
+        let release_plan = plan_with_repo(repo.as_ref(), None, None).unwrap();
         assert!(
             release_plan
                 .updates
@@ -857,7 +961,7 @@ dir = "changelogs"
             "fix(parser): handle $var, @tag, [link], and a | b",
         );
 
-        let summary = release(dir.path(), None).unwrap();
+        let summary = release(dir.path(), None, None).unwrap();
         assert!(
             summary
                 .updated_paths
@@ -889,7 +993,7 @@ dir = "changelogs"
         dir.run_cmd("git", &["tag", "v0.1.0"]);
         git_commit(&dir, "README.md", "hello", "feat(core): add widget");
 
-        let summary = release(dir.path(), Some("0.2.0")).unwrap();
+        let summary = release(dir.path(), None, Some("0.2.0")).unwrap();
         assert!(
             summary
                 .updated_paths
@@ -908,15 +1012,15 @@ dir = "changelogs"
     }
 
     #[test]
-    fn plan_and_release_load_dot_config_sisho_release_toml() {
+    fn plan_and_release_load_dot_config_sisho_release_ctmt() {
         let dir = init_git();
         setup_sample_project(dir.path());
-        fs::remove_file(dir.path().join("sisho-release.toml")).unwrap();
+        fs::remove_file(dir.path().join("sisho-release.ctmt")).unwrap();
         let config_dir = dir.path().join(".config/sisho");
         fs::create_dir_all(&config_dir).unwrap();
         fs::write(
-            config_dir.join("release.toml"),
-            "[changelog]\ndir = \"notes/releases\"\n",
+            config_dir.join("release.ctmt"),
+            "changelog: (\n  dir: \"notes/releases\"\n)\npackages: (\n  demo: ()\n)\n",
         )
         .unwrap();
         dir.run_cmd("git", &["add", "."]);
@@ -924,7 +1028,7 @@ dir = "changelogs"
         dir.run_cmd("git", &["tag", "v0.1.0"]);
         git_commit(&dir, "README.md", "hello", "feat: dot config");
 
-        let release_plan = plan(dir.path(), None).unwrap();
+        let release_plan = plan(dir.path(), None, None).unwrap();
         assert!(
             release_plan
                 .updates
@@ -932,7 +1036,7 @@ dir = "changelogs"
                 .any(|u| u.path == Path::new("notes/releases/0.1.1.tmt"))
         );
 
-        let summary = release(dir.path(), None).unwrap();
+        let summary = release(dir.path(), None, None).unwrap();
         assert!(
             summary
                 .updated_paths
@@ -947,19 +1051,19 @@ dir = "changelogs"
         setup_sample_project(dir.path());
         let config_dir = dir.path().join(".config/sisho");
         fs::create_dir_all(&config_dir).unwrap();
-        fs::write(config_dir.join("release.toml"), "").unwrap();
-        fs::write(dir.path().join("sisho-release.toml"), "").unwrap();
+        fs::write(config_dir.join("release.ctmt"), "").unwrap();
+        fs::write(dir.path().join("sisho-release.ctmt"), "").unwrap();
         dir.run_cmd("git", &["add", "."]);
         dir.run_cmd("git", &["commit", "-m", "chore: init"]);
         dir.run_cmd("git", &["tag", "v0.1.0"]);
         git_commit(&dir, "README.md", "hello", "feat: conflict");
 
-        let plan_err = plan(dir.path(), None).unwrap_err();
-        let release_err = release(dir.path(), None).unwrap_err();
+        let plan_err = plan(dir.path(), None, None).unwrap_err();
+        let release_err = release(dir.path(), None, None).unwrap_err();
         for err in [plan_err, release_err] {
             let msg = err.to_string();
             assert!(
-                msg.contains(".config/sisho/release.toml") && msg.contains("sisho-release.toml"),
+                msg.contains(".config/sisho/release.ctmt") && msg.contains("sisho-release.ctmt"),
                 "expected ambiguity error mentioning both paths, got: {msg}"
             );
         }
@@ -970,10 +1074,15 @@ dir = "changelogs"
         let dir = init_git();
         setup_sample_project(dir.path());
         fs::write(
-            dir.path().join("sisho-release.toml"),
-            r#"[changelog]
-filename = "{major}.{minor}/{version}.tmt"
-title = "v{version}"
+            dir.path().join("sisho-release.ctmt"),
+            r#"changelog: (
+  filename: "{major}.{minor}/{version}.tmt"
+  title: "v{version}"
+)
+
+packages: (
+  demo: ()
+)
 "#,
         )
         .unwrap();
@@ -982,7 +1091,7 @@ title = "v{version}"
         dir.run_cmd("git", &["tag", "v0.1.0"]);
         git_commit(&dir, "README.md", "hello", "feat!: custom templates");
 
-        let release_plan = plan(dir.path(), None).unwrap();
+        let release_plan = plan(dir.path(), None, None).unwrap();
         assert_eq!(release_plan.next, Some(Version::new(0, 2, 0)));
         assert!(
             release_plan
@@ -991,7 +1100,7 @@ title = "v{version}"
                 .any(|u| u.path == Path::new("tmtroot/changelog/0.2/0.2.0.tmt"))
         );
 
-        let summary = release(dir.path(), None).unwrap();
+        let summary = release(dir.path(), None, None).unwrap();
         assert!(
             summary
                 .updated_paths
@@ -1017,9 +1126,14 @@ title = "v{version}"
         setup_sample_project(dir.path());
         fs::create_dir_all(dir.path().join("tmtroot/changelog")).unwrap();
         fs::write(
-            dir.path().join("sisho-release.toml"),
-            r#"[changelog]
-blueprint = "tmtroot/changelog/.blueprint.tmt"
+            dir.path().join("sisho-release.ctmt"),
+            r#"changelog: (
+  blueprint: "tmtroot/changelog/.blueprint.tmt"
+)
+
+packages: (
+  demo: ()
+)
 "#,
         )
         .unwrap();
@@ -1058,7 +1172,7 @@ Thank you for using this project.
         git_commit(&dir, "README.md", "hello", "feat(core): add blueprint support");
         git_commit(&dir, "README.md", "hello2", "fix: handle edge case");
 
-        let release_plan = plan(dir.path(), None).unwrap();
+        let release_plan = plan(dir.path(), None, None).unwrap();
         assert_eq!(release_plan.next, Some(Version::new(0, 1, 1)));
         assert!(
             release_plan
@@ -1067,7 +1181,7 @@ Thank you for using this project.
                 .any(|u| u.path == Path::new("tmtroot/changelog/0.1.1.tmt"))
         );
 
-        let summary = release(dir.path(), None).unwrap();
+        let summary = release(dir.path(), None, None).unwrap();
         assert!(
             summary
                 .updated_paths
@@ -1128,9 +1242,14 @@ Thank you for using this project.
         let dir = init_git();
         setup_sample_project(dir.path());
         fs::write(
-            dir.path().join("sisho-release.toml"),
-            r#"[changelog]
-blueprint = "tmtroot/changelog/.blueprint.tmt"
+            dir.path().join("sisho-release.ctmt"),
+            r#"changelog: (
+  blueprint: "tmtroot/changelog/.blueprint.tmt"
+)
+
+packages: (
+  demo: ()
+)
 "#,
         )
         .unwrap();
@@ -1139,12 +1258,242 @@ blueprint = "tmtroot/changelog/.blueprint.tmt"
         dir.run_cmd("git", &["tag", "v0.1.0"]);
         git_commit(&dir, "README.md", "hello", "feat: trigger release");
 
-        let err = plan(dir.path(), None).unwrap_err();
+        let err = plan(dir.path(), None, None).unwrap_err();
         let msg = err.to_string();
         assert!(
             msg.contains("failed to read changelog blueprint")
                 && msg.contains(".blueprint.tmt"),
             "expected missing blueprint error, got: {msg}"
+        );
+    }
+
+    fn setup_multi_package_repo() -> TestRepo {
+        let dir = init_git();
+        fs::create_dir_all(dir.path().join("crates/my-lsp/src")).unwrap();
+        fs::create_dir_all(dir.path().join("crates/other-lib/src")).unwrap();
+        fs::create_dir_all(dir.path().join("vscode/src")).unwrap();
+
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            r#"[workspace]
+members = ["crates/*"]
+resolver = "2"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("crates/my-lsp/Cargo.toml"),
+            "[package]\nname = \"my-lsp\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("crates/my-lsp/src/main.rs"), "fn main() {}\n").unwrap();
+        fs::write(
+            dir.path().join("crates/other-lib/Cargo.toml"),
+            "[package]\nname = \"other-lib\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("crates/other-lib/src/lib.rs"), "").unwrap();
+        fs::write(
+            dir.path().join("Cargo.lock"),
+            r#"version = 4
+
+[[package]]
+name = "my-lsp"
+version = "0.1.0"
+
+[[package]]
+name = "other-lib"
+version = "0.1.0"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("vscode/package.json"),
+            "{\n  \"name\": \"my-vscode\",\n  \"version\": \"0.2.0\"\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sisho-release.ctmt"),
+            r#"packages: (
+  lsp: (
+    paths: ("crates/my-lsp/**",)
+    cargo_packages: ("my-lsp",)
+    changelog: (
+      dir: "tmtroot/changelog/lsp"
+    )
+  )
+  vscode: (
+    tag_prefix: "vscode-v"
+    paths: ("vscode/**",)
+    cargo_packages: ()
+    version_files: (
+      (
+        path: "vscode/package.json"
+        pattern: ["version": "<?version(version)>"]
+      )
+    )
+    changelog: (
+      dir: "tmtroot/changelog/vscode"
+    )
+  )
+)
+"#,
+        )
+        .unwrap();
+
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir
+    }
+
+    #[test]
+    fn multi_package_plan_all_and_isolated_release() {
+        let dir = setup_multi_package_repo();
+
+        // Commits touching different packages plus an unrelated commit.
+        git_commit(&dir, "README.md", "docs", "docs: update readme");
+        git_commit(
+            &dir,
+            "vscode/src/ext.ts",
+            "export {};",
+            "feat: add vscode command",
+        );
+        git_commit(
+            &dir,
+            "crates/my-lsp/src/main.rs",
+            "fn main() { println!(\"hi\"); }",
+            "fix: lsp startup",
+        );
+
+        // Without -p, `plan` errors listing available packages.
+        let err = plan(dir.path(), None, None).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("-p <NAME>") && msg.contains("lsp") && msg.contains("vscode"),
+            "unexpected error: {msg}"
+        );
+
+        // `plan_all` previews both packages with independent baselines, commits, and updates.
+        let plans = plan_all(dir.path()).unwrap();
+        assert_eq!(plans.len(), 2);
+
+        let lsp_plan = &plans[0];
+        assert_eq!(lsp_plan.package, "lsp");
+        assert_eq!(lsp_plan.tag_prefix, "lsp-v");
+        assert_eq!(
+            lsp_plan.current,
+            Some((Version::new(0, 1, 0), CurrentSource::CargoToml))
+        );
+        assert_eq!(lsp_plan.commit_count, 2);
+        assert_eq!(lsp_plan.next, Some(Version::new(0, 1, 1)));
+        let lsp_paths: Vec<PathBuf> = lsp_plan.updates.iter().map(|u| u.path.clone()).collect();
+        assert_eq!(
+            lsp_paths,
+            vec![
+                PathBuf::from("crates/my-lsp/Cargo.toml"),
+                PathBuf::from("Cargo.lock"),
+                PathBuf::from("tmtroot/changelog/lsp/0.1.1.tmt"),
+            ]
+        );
+        // `other-lib` in Cargo.lock must stay at 0.1.0.
+        assert!(
+            lsp_plan.updates[1]
+                .content
+                .contains("name = \"other-lib\"\nversion = \"0.1.0\"")
+        );
+
+        let vscode_plan = &plans[1];
+        assert_eq!(vscode_plan.package, "vscode");
+        assert_eq!(vscode_plan.tag_prefix, "vscode-v");
+        assert_eq!(
+            vscode_plan.current,
+            Some((
+                Version::new(0, 2, 0),
+                CurrentSource::VersionFile(PathBuf::from("vscode/package.json"))
+            ))
+        );
+        assert_eq!(vscode_plan.commit_count, 2);
+        assert_eq!(vscode_plan.next, Some(Version::new(0, 2, 1)));
+        let vscode_paths: Vec<PathBuf> =
+            vscode_plan.updates.iter().map(|u| u.path.clone()).collect();
+        assert_eq!(
+            vscode_paths,
+            vec![
+                PathBuf::from("vscode/package.json"),
+                PathBuf::from("tmtroot/changelog/vscode/0.2.1.tmt"),
+            ]
+        );
+
+        // Execute release for `vscode` only.
+        let summary = release(dir.path(), Some("vscode"), None).unwrap();
+        assert_eq!(summary.tag, "vscode-v0.2.1");
+        assert_eq!(summary.commit_message, "chore(release): vscode-v0.2.1");
+        assert!(
+            fs::read_to_string(dir.path().join("vscode/package.json"))
+                .unwrap()
+                .contains("\"version\": \"0.2.1\"")
+        );
+        // `my-lsp` Cargo.toml must still be at 0.1.0.
+        assert!(
+            fs::read_to_string(dir.path().join("crates/my-lsp/Cargo.toml"))
+                .unwrap()
+                .contains("version = \"0.1.0\"")
+        );
+
+        // After releasing `vscode`, `vscode` has 0 commits to release while `lsp` still has 1.
+        let after_plans = plan_all(dir.path()).unwrap();
+        assert_eq!(after_plans[0].next, Some(Version::new(0, 1, 1)));
+        assert_eq!(after_plans[1].commit_count, 0);
+        assert_eq!(after_plans[1].next, None);
+    }
+
+    #[test]
+    fn multi_package_rejects_workspace_inherited_version_and_unknown_cargo_package() {
+        let dir = init_git();
+        fs::create_dir_all(dir.path().join("crates/inherited")).unwrap();
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            r#"[workspace]
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("crates/inherited/Cargo.toml"),
+            "[package]\nname = \"inherited\"\nversion.workspace = true\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sisho-release.ctmt"),
+            r#"packages: (
+  app: (
+    cargo_packages: ("inherited",)
+  )
+  missing: (
+    cargo_packages: ("does-not-exist",)
+  )
+)
+"#,
+        )
+        .unwrap();
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "feat: init"]);
+
+        let inherited_err = plan(dir.path(), Some("app"), Some("0.2.0")).unwrap_err();
+        let inherited_msg = inherited_err.to_string();
+        assert!(
+            inherited_msg.contains("version.workspace = true"),
+            "expected workspace-inherited error, got: {inherited_msg}"
+        );
+
+        let missing_err = plan(dir.path(), Some("missing"), Some("0.2.0")).unwrap_err();
+        let missing_msg = missing_err.to_string();
+        assert!(
+            missing_msg.contains("unknown Cargo package"),
+            "expected unknown Cargo package error, got: {missing_msg}"
         );
     }
 }
