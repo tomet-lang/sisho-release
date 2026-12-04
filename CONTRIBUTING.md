@@ -1,4 +1,4 @@
-<!-- Generated from tmtroot/contributing.tmt. Edit that, then `tomet export .`. -->
+<!-- Generated from tmtroot/contributing.tmt. Edit that, then `tomet-convert .`. -->
 
 # Contributing to sisho-release
 
