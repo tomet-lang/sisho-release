@@ -3,7 +3,7 @@
 All Markdown files are generated build artifacts, not source files.
 - Never edit a `.md` file directly.
 - Always edit the corresponding `.tmt` file under @dir(tmtroot/) (or the crate's own `.tmt`).
-- Run `tomet export` to regenerate the Markdown artifacts, and verify with `tomet export --check`.
+- Run `tomet-convert` to regenerate the Markdown artifacts, and verify with `tomet-convert --check`.
 - Direct edits to generated `.md` files will be overwritten and will fail CI / lint checks.
 
 =[ Reference over Restatement ]
