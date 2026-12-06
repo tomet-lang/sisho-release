@@ -28,8 +28,22 @@ sisho release [OPTIONS] [VERSION]   # equivalent invocation via sisho
 
 Optional repository configuration lives in `.config/sisho/release.ctmt`, `.config/sisho-release.ctmt`, or `sisho-release.ctmt` (having more than one is an error). See `crates/sisho-release-config/src/lib.rs`:
 
-- `packages: (<name>: (...))` -- required release target table (at least one package); supports `tag_prefix` (defaults to `"v"` when one package is configured, or `"<name>-v"` when multiple packages are configured), `paths` (commit path/glob filter list), `cargo_packages` (`()` to skip Cargo manifests), `version_files` (entries with `path` and a `tomet-hole` `pattern: [...]` containing `<?version(...)>`), and `changelog` (inheriting from top-level `changelog`).
-- `changelog: (...)` -- shared `.tmt` changelog page defaults inherited by all packages: `enabled` (default `true`), `dir` (default `tmtroot/changelog`), `filename` (default `"{version}.tmt"`), `title` (default `"{version}"`), and `blueprint` (optional relative path to a Tomet blueprint `.tmt` file).
+```ctmt
+packages {
+  sisho-release {
+    tag_prefix: v
+    version_files: (
+      (path: "nix/pkgs/sisho-release.nix", pattern: [version = "<?version(version)>";])
+    )
+    changelog {
+      blueprint: "tmtroot/schema/changelog.blueprint.tmt"
+    }
+  }
+}
+```
+
+- `packages { <name> { ... } }` -- required release target scope (at least one package; also supports `packages.<name> { ... }`); supports `tag_prefix` (defaults to `"v"` when one package is configured, or `"<name>-v"` when multiple packages are configured), `paths` (commit path/glob filter list), `cargo_packages` (`()` to skip Cargo manifests), `version_files` (entries `(path: "...", pattern: [...])` or positional `("...", [...])` with a `tomet-hole` pattern containing `<?version(...)>`), and `changelog { ... }` (inheriting from top-level `changelog { ... }`).
+- `changelog { ... }` -- shared `.tmt` changelog page defaults inherited by all packages: `enabled` (default `true`), `dir` (default `tmtroot/changelog`), `filename` (default `"{version}.tmt"`), `title` (default `"{version}"`), and `blueprint` (optional relative path to a Tomet blueprint `.tmt` file).
 - Blueprint variables (`::var`) -- `version`, `major`, `minor`, `patch`, `date`, `changes` (grouped commit sections), and per-group lists (`breaking`, `features`, `fixes`, `perf`, `other`).
 
 ## Building and Testing

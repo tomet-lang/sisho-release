@@ -89,11 +89,7 @@ fn dry_run_and_execute_release_for_git_repo() {
     dir.run_cmd("git", &["add", "README.md"]);
     dir.run_cmd(
         "git",
-        &[
-            "commit",
-            "-m",
-            "fix: handle $var, @tag, [link], and a | b",
-        ],
+        &["commit", "-m", "fix: handle $var, @tag, [link], and a | b"],
     );
 
     let dry = dir.run_sisho_release(&["--dry-run"]);
@@ -141,8 +137,7 @@ fn dry_run_and_execute_release_for_git_repo() {
             .unwrap()
             .contains("version = \"0.1.1\"")
     );
-    let changelog =
-        fs::read_to_string(dir.path().join("tmtroot/changelog/0.1.1.tmt")).unwrap();
+    let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/0.1.1.tmt")).unwrap();
     assert!(changelog.contains("=[0.1.1]"), "changelog:\n{changelog}");
     assert!(changelog.contains("==[Fixes]"), "changelog:\n{changelog}");
     assert!(
@@ -232,8 +227,7 @@ fn dry_run_and_execute_release_for_jj_repo() {
             .unwrap()
             .contains("version = \"0.2.0\"")
     );
-    let changelog =
-        fs::read_to_string(dir.path().join("tmtroot/changelog/0.2.0.tmt")).unwrap();
+    let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/0.2.0.tmt")).unwrap();
     assert!(changelog.contains("=[0.2.0]"), "changelog:\n{changelog}");
     assert!(
         changelog.contains("==[Breaking Changes]"),
@@ -279,17 +273,17 @@ fn multi_package_cli_dry_run_requires_package_on_release_and_releases_selected_p
     fs::create_dir_all(dir.path().join(".config/sisho")).unwrap();
     fs::write(
         dir.path().join(".config/sisho/release.ctmt"),
-        r#"packages: (
-  core: (
-    paths: ("crates/core/**",)
-    cargo_packages: ("core",)
-    changelog: (
+        r#"packages {
+  core {
+    paths: ("crates/core/**")
+    cargo_packages: ("core")
+    changelog {
       dir: "tmtroot/changelog/core"
-    )
-  )
-  vscode: (
+    }
+  }
+  vscode {
     tag_prefix: "vscode-v"
-    paths: ("vscode/**",)
+    paths: ("vscode/**")
     cargo_packages: ()
     version_files: (
       (
@@ -297,11 +291,11 @@ fn multi_package_cli_dry_run_requires_package_on_release_and_releases_selected_p
         pattern: ["version": "<?version(version)>"]
       )
     )
-    changelog: (
+    changelog {
       dir: "tmtroot/changelog/vscode"
-    )
-  )
-)
+    }
+  }
+}
 "#,
     )
     .unwrap();
@@ -320,8 +314,14 @@ fn multi_package_cli_dry_run_requires_package_on_release_and_releases_selected_p
         String::from_utf8_lossy(&dry_all.stderr)
     );
     let dry_stdout = String::from_utf8_lossy(&dry_all.stdout);
-    assert!(dry_stdout.contains("package: core"), "stdout:\n{dry_stdout}");
-    assert!(dry_stdout.contains("package: vscode"), "stdout:\n{dry_stdout}");
+    assert!(
+        dry_stdout.contains("package: core"),
+        "stdout:\n{dry_stdout}"
+    );
+    assert!(
+        dry_stdout.contains("package: vscode"),
+        "stdout:\n{dry_stdout}"
+    );
     assert!(dry_stdout.contains("next: 0.3.1"), "stdout:\n{dry_stdout}");
 
     // Running without `--dry-run` and without `-p` fails with an error listing packages.

@@ -483,16 +483,16 @@ mod tests {
         .unwrap();
         fs::write(
             dir.join("sisho-release.ctmt"),
-            r#"packages: (
-  demo: (
+            r#"packages {
+  demo {
     version_files: (
       (
         path: "package.json"
         pattern: ["version": "<?version(version)>"]
       )
     )
-  )
-)
+  }
+}
 "#,
         )
         .unwrap();
@@ -605,16 +605,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         .unwrap();
         fs::write(
             dir.path().join("sisho-release.ctmt"),
-            r#"packages: (
-  demo: (
+            r#"packages {
+  demo {
     version_files: (
       (
         path: "package.json"
         pattern: ["version": "<?version(version)>"]
       )
     )
-  )
-)
+  }
+}
 "#,
         )
         .unwrap();
@@ -706,7 +706,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         assert!(repo.status().unwrap().is_clean());
         let head_msg = dir.run_cmd_stdout("git", &["log", "-1", "--format=%s"]);
         assert_eq!(head_msg.trim(), "chore(release): v0.1.1");
-        let head_files_text = dir.run_cmd_stdout("git", &["show", "--name-only", "--format=", "HEAD"]);
+        let head_files_text =
+            dir.run_cmd_stdout("git", &["show", "--name-only", "--format=", "HEAD"]);
         assert!(
             head_files_text
                 .lines()
@@ -873,13 +874,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         setup_sample_project(dir.path());
         fs::write(
             dir.path().join("sisho-release.ctmt"),
-            r#"changelog: (
+            r#"changelog {
   enabled: false
-)
+}
 
-packages: (
-  demo: ()
-)
+packages {
+  demo {}
+}
 "#,
         )
         .unwrap();
@@ -913,13 +914,13 @@ packages: (
         setup_sample_project(dir.path());
         fs::write(
             dir.path().join("sisho-release.ctmt"),
-            r#"changelog: (
+            r#"changelog {
   dir: "changelogs"
-)
+}
 
-packages: (
-  demo: ()
-)
+packages {
+  demo {}
+}
 "#,
         )
         .unwrap();
@@ -1020,7 +1021,7 @@ packages: (
         fs::create_dir_all(&config_dir).unwrap();
         fs::write(
             config_dir.join("release.ctmt"),
-            "changelog: (\n  dir: \"notes/releases\"\n)\npackages: (\n  demo: ()\n)\n",
+            "changelog {\n  dir: \"notes/releases\"\n}\npackages {\n  demo {}\n}\n",
         )
         .unwrap();
         dir.run_cmd("git", &["add", "."]);
@@ -1075,14 +1076,14 @@ packages: (
         setup_sample_project(dir.path());
         fs::write(
             dir.path().join("sisho-release.ctmt"),
-            r#"changelog: (
+            r#"changelog {
   filename: "{major}.{minor}/{version}.tmt"
   title: "v{version}"
-)
+}
 
-packages: (
-  demo: ()
-)
+packages {
+  demo {}
+}
 "#,
         )
         .unwrap();
@@ -1127,13 +1128,13 @@ packages: (
         fs::create_dir_all(dir.path().join("tmtroot/changelog")).unwrap();
         fs::write(
             dir.path().join("sisho-release.ctmt"),
-            r#"changelog: (
+            r#"changelog {
   blueprint: "tmtroot/changelog/.blueprint.tmt"
-)
+}
 
-packages: (
-  demo: ()
-)
+packages {
+  demo {}
+}
 "#,
         )
         .unwrap();
@@ -1169,7 +1170,12 @@ Thank you for using this project.
         dir.run_cmd("git", &["add", "."]);
         dir.run_cmd("git", &["commit", "-m", "chore: init"]);
         dir.run_cmd("git", &["tag", "v0.1.0"]);
-        git_commit(&dir, "README.md", "hello", "feat(core): add blueprint support");
+        git_commit(
+            &dir,
+            "README.md",
+            "hello",
+            "feat(core): add blueprint support",
+        );
         git_commit(&dir, "README.md", "hello2", "fix: handle edge case");
 
         let release_plan = plan(dir.path(), None, None).unwrap();
@@ -1188,8 +1194,7 @@ Thank you for using this project.
                 .contains(&PathBuf::from("tmtroot/changelog/0.1.1.tmt"))
         );
 
-        let changelog =
-            fs::read_to_string(dir.path().join("tmtroot/changelog/0.1.1.tmt")).unwrap();
+        let changelog = fs::read_to_string(dir.path().join("tmtroot/changelog/0.1.1.tmt")).unwrap();
         assert!(
             !changelog.contains("::kind(blueprint)"),
             "expected ::kind(blueprint) to be stripped:\n{changelog}"
@@ -1243,13 +1248,13 @@ Thank you for using this project.
         setup_sample_project(dir.path());
         fs::write(
             dir.path().join("sisho-release.ctmt"),
-            r#"changelog: (
+            r#"changelog {
   blueprint: "tmtroot/changelog/.blueprint.tmt"
-)
+}
 
-packages: (
-  demo: ()
-)
+packages {
+  demo {}
+}
 "#,
         )
         .unwrap();
@@ -1261,8 +1266,7 @@ packages: (
         let err = plan(dir.path(), None, None).unwrap_err();
         let msg = err.to_string();
         assert!(
-            msg.contains("failed to read changelog blueprint")
-                && msg.contains(".blueprint.tmt"),
+            msg.contains("failed to read changelog blueprint") && msg.contains(".blueprint.tmt"),
             "expected missing blueprint error, got: {msg}"
         );
     }
@@ -1286,7 +1290,11 @@ resolver = "2"
             "[package]\nname = \"my-lsp\"\nversion = \"0.1.0\"\n",
         )
         .unwrap();
-        fs::write(dir.path().join("crates/my-lsp/src/main.rs"), "fn main() {}\n").unwrap();
+        fs::write(
+            dir.path().join("crates/my-lsp/src/main.rs"),
+            "fn main() {}\n",
+        )
+        .unwrap();
         fs::write(
             dir.path().join("crates/other-lib/Cargo.toml"),
             "[package]\nname = \"other-lib\"\nversion = \"0.1.0\"\n",
@@ -1314,17 +1322,17 @@ version = "0.1.0"
         .unwrap();
         fs::write(
             dir.path().join("sisho-release.ctmt"),
-            r#"packages: (
-  lsp: (
-    paths: ("crates/my-lsp/**",)
-    cargo_packages: ("my-lsp",)
-    changelog: (
+            r#"packages {
+  lsp {
+    paths: ("crates/my-lsp/**")
+    cargo_packages: ("my-lsp")
+    changelog {
       dir: "tmtroot/changelog/lsp"
-    )
-  )
-  vscode: (
+    }
+  }
+  vscode {
     tag_prefix: "vscode-v"
-    paths: ("vscode/**",)
+    paths: ("vscode/**")
     cargo_packages: ()
     version_files: (
       (
@@ -1332,11 +1340,11 @@ version = "0.1.0"
         pattern: ["version": "<?version(version)>"]
       )
     )
-    changelog: (
+    changelog {
       dir: "tmtroot/changelog/vscode"
-    )
-  )
-)
+    }
+  }
+}
 "#,
         )
         .unwrap();
@@ -1468,14 +1476,14 @@ version = "0.1.0"
         .unwrap();
         fs::write(
             dir.path().join("sisho-release.ctmt"),
-            r#"packages: (
-  app: (
-    cargo_packages: ("inherited",)
-  )
-  missing: (
-    cargo_packages: ("does-not-exist",)
-  )
-)
+            r#"packages {
+  app {
+    cargo_packages: ("inherited")
+  }
+  missing {
+    cargo_packages: ("does-not-exist")
+  }
+}
 "#,
         )
         .unwrap();

@@ -1,11 +1,15 @@
 //! Configuration loaded from `.config/sisho/release.ctmt`, `.config/sisho-release.ctmt`, or `sisho-release.ctmt`.
+//!
+//! Uses `cotomet` `Scope {}` syntax (`packages { ... }`, `packages.<name> { ... }`,
+//! `changelog { ... }`) while preserving `tomet-hole` block patterns (`[...]`) in
+//! `version_files` via [`tomet_ast_parser::parse_data_file`].
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use hole_engine::{Pattern, Program};
-use tomet_ast::{Tuple, Value};
+use tomet_ast::{EntryKey, Tuple, Value};
 use tomet_scalar::Scalar;
 
 /// Default git/jj tag prefix used when only one package is configured.
@@ -22,7 +26,9 @@ pub const DEFAULT_CHANGELOG_TITLE: &str = "{version}";
 /// Repository-level release configuration from `.config/sisho/release.ctmt`, `.config/sisho-release.ctmt`, or `sisho-release.ctmt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
+    /// Shared `.tmt` changelog page defaults from top-level `changelog { ... }`.
     pub changelog: ChangelogConfig,
+    /// Release target packages from `packages { <name> { ... } }` (or `packages.<name> { ... }`).
     pub packages: BTreeMap<String, PackageConfig>,
 }
 
@@ -52,7 +58,7 @@ pub struct ReleaseTarget<'a> {
     pub changelog: &'a ChangelogConfig,
 }
 
-/// Changelog generation configuration from `changelog: (...)` in `.config/sisho/release.ctmt`, `.config/sisho-release.ctmt`, or `sisho-release.ctmt`.
+/// Changelog generation configuration from `changelog { ... }` in `.config/sisho/release.ctmt`, `.config/sisho-release.ctmt`, or `sisho-release.ctmt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangelogConfig {
     /// Whether `.tmt` changelog page generation is enabled (defaults to `true`).
@@ -86,6 +92,7 @@ impl Default for ChangelogConfig {
 /// A custom file whose version string is matched and replaced via a `tomet-hole` pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionFile {
+    /// Relative path to the file whose version string is updated.
     pub path: PathBuf,
     pattern: Pattern,
     program: Program,
@@ -208,7 +215,10 @@ impl fmt::Display for ConfigError {
                 )
             }
             Self::PackageRequired => {
-                write!(f, "a package name is required when multiple packages are configured")
+                write!(
+                    f,
+                    "a package name is required when multiple packages are configured"
+                )
             }
             Self::UnknownPackage { name } => {
                 write!(f, "unknown package `{name}`")
@@ -293,9 +303,9 @@ impl Config {
 
     /// Parses and validates a release configuration `.ctmt` document (`.config/sisho/release.ctmt`, `.config/sisho-release.ctmt`, or `sisho-release.ctmt`).
     pub fn from_ctmt(input: &str) -> Result<Self, ConfigError> {
-        let value =
-            tomet_ast_parser::parse_value(input).map_err(|e| ConfigError::Ctmt(e.to_string()))?;
-        let raw = parse_raw_config(&value)?;
+        let file = tomet_ast_parser::parse_data_file(input)
+            .map_err(|e| ConfigError::Ctmt(e.to_string()))?;
+        let raw = parse_raw_config(&file.body)?;
         let default_changelog = resolve_changelog(&raw.changelog, None)?;
 
         if raw.packages.is_empty() {
@@ -413,7 +423,7 @@ impl Config {
 }
 
 fn parse_raw_config(value: &Value) -> Result<RawConfig, ConfigError> {
-    let tuple = expect_tuple(value, "config root")?;
+    let tuple = expect_scope(value, "config root")?;
     let mut changelog = RawChangelogConfig::default();
     let mut packages = None;
 
@@ -443,7 +453,7 @@ fn parse_raw_config(value: &Value) -> Result<RawConfig, ConfigError> {
 }
 
 fn parse_raw_packages(value: &Value) -> Result<BTreeMap<String, RawPackageConfig>, ConfigError> {
-    let tuple = expect_tuple(value, "packages")?;
+    let tuple = expect_scope(value, "packages")?;
     let mut packages = BTreeMap::new();
     for (name, val) in named_entries(tuple, "packages")? {
         if !is_valid_package_name(name) {
@@ -459,7 +469,7 @@ fn parse_raw_packages(value: &Value) -> Result<BTreeMap<String, RawPackageConfig
 }
 
 fn parse_raw_package(value: &Value, ctx: &str) -> Result<RawPackageConfig, ConfigError> {
-    let tuple = expect_tuple(value, ctx)?;
+    let tuple = expect_scope(value, ctx)?;
     let mut pkg = RawPackageConfig::default();
 
     for (key, val) in named_entries(tuple, ctx)? {
@@ -491,7 +501,7 @@ fn parse_raw_package(value: &Value, ctx: &str) -> Result<RawPackageConfig, Confi
 }
 
 fn parse_raw_changelog(value: &Value, ctx: &str) -> Result<RawChangelogConfig, ConfigError> {
-    let tuple = expect_tuple(value, ctx)?;
+    let tuple = expect_scope(value, ctx)?;
     let mut cfg = RawChangelogConfig::default();
 
     for (key, val) in named_entries(tuple, ctx)? {
@@ -536,51 +546,106 @@ fn parse_raw_version_files(value: &Value, ctx: &str) -> Result<Vec<RawVersionFil
             )));
         }
         let item_ctx = format!("{ctx}[{idx}]");
-        let item_tuple = expect_tuple(entry.value(), &item_ctx)?;
-        let mut path = None;
-        let mut blocks = None;
-
-        for (key, val) in named_entries(item_tuple, &item_ctx)? {
-            match key {
-                "path" => {
-                    path = Some(PathBuf::from(expect_text(
-                        val,
-                        &format!("{item_ctx}.path"),
-                    )?));
-                }
-                "pattern" => match val {
-                    Value::Blocks(b) => blocks = Some(b.clone()),
-                    _ => {
-                        return Err(ConfigError::Ctmt(format!(
-                            "`{item_ctx}.pattern` must be a block pattern `[...]`"
-                        )));
-                    }
-                },
-                other => {
-                    return Err(ConfigError::Ctmt(format!(
-                        "unknown field `{other}` in `{item_ctx}`"
-                    )));
-                }
-            }
-        }
-
-        let path = path.ok_or_else(|| {
-            ConfigError::Ctmt(format!("missing required field `path` in `{item_ctx}`"))
-        })?;
-        let blocks = blocks.ok_or_else(|| {
-            ConfigError::Ctmt(format!("missing required field `pattern` in `{item_ctx}`"))
-        })?;
-
-        out.push(RawVersionFile { path, blocks });
+        out.push(parse_raw_version_file(entry.value(), &item_ctx)?);
     }
 
     Ok(out)
 }
 
+fn parse_raw_version_file(value: &Value, item_ctx: &str) -> Result<RawVersionFile, ConfigError> {
+    let item_tuple = expect_tuple(value, item_ctx)?;
+    let mut path = None;
+    let mut blocks = None;
+    let mut positional_index = 0usize;
+
+    for entry in item_tuple.entries() {
+        let is_pattern = match entry.key() {
+            None => {
+                let pos = positional_index;
+                positional_index += 1;
+                match pos {
+                    0 => false,
+                    1 => true,
+                    _ => {
+                        return Err(ConfigError::Ctmt(format!(
+                            "unexpected positional entry at index {pos} in `{item_ctx}`"
+                        )));
+                    }
+                }
+            }
+            Some(EntryKey::Name(key)) => match key.as_str() {
+                "path" => false,
+                "pattern" => true,
+                other => {
+                    return Err(ConfigError::Ctmt(format!(
+                        "unknown field `{other}` in `{item_ctx}`"
+                    )));
+                }
+            },
+            Some(EntryKey::TypeSeat(_)) => {
+                return Err(ConfigError::Ctmt(format!(
+                    "expected `path` or `pattern` in `{item_ctx}`, found type-seat key"
+                )));
+            }
+        };
+
+        if is_pattern {
+            if blocks.is_some() {
+                return Err(ConfigError::Ctmt(format!(
+                    "duplicate `pattern` in `{item_ctx}`"
+                )));
+            }
+            blocks = Some(expect_pattern_blocks(
+                entry.value(),
+                &format!("{item_ctx}.pattern"),
+            )?);
+        } else {
+            if path.is_some() {
+                return Err(ConfigError::Ctmt(format!(
+                    "duplicate `path` in `{item_ctx}`"
+                )));
+            }
+            path = Some(PathBuf::from(expect_text(
+                entry.value(),
+                &format!("{item_ctx}.path"),
+            )?));
+        }
+    }
+
+    let path = path.ok_or_else(|| {
+        ConfigError::Ctmt(format!("missing required field `path` in `{item_ctx}`"))
+    })?;
+    let blocks = blocks.ok_or_else(|| {
+        ConfigError::Ctmt(format!("missing required field `pattern` in `{item_ctx}`"))
+    })?;
+
+    Ok(RawVersionFile { path, blocks })
+}
+
+fn expect_pattern_blocks(value: &Value, ctx: &str) -> Result<Vec<tomet_ast::Block>, ConfigError> {
+    match value {
+        Value::Blocks(b) => Ok(b.clone()),
+        _ => Err(ConfigError::Ctmt(format!(
+            "`{ctx}` must be a block pattern `[...]`"
+        ))),
+    }
+}
+
+fn expect_scope<'a>(value: &'a Value, ctx: &str) -> Result<&'a Tuple, ConfigError> {
+    match value {
+        Value::Tuple(tuple) => Ok(tuple),
+        _ => Err(ConfigError::Ctmt(format!(
+            "`{ctx}` must be a scope `{{ ... }}` or tuple `(...)`"
+        ))),
+    }
+}
+
 fn expect_tuple<'a>(value: &'a Value, ctx: &str) -> Result<&'a Tuple, ConfigError> {
     match value {
         Value::Tuple(tuple) => Ok(tuple),
-        _ => Err(ConfigError::Ctmt(format!("`{ctx}` must be a tuple `(...)`"))),
+        _ => Err(ConfigError::Ctmt(format!(
+            "`{ctx}` must be a tuple `(...)`"
+        ))),
     }
 }
 
@@ -695,10 +760,7 @@ fn resolve_changelog(
         .or(base.enabled)
         .unwrap_or(true);
 
-    let dir = match overlay
-        .and_then(|o| o.dir.as_ref())
-        .or(base.dir.as_ref())
-    {
+    let dir = match overlay.and_then(|o| o.dir.as_ref()).or(base.dir.as_ref()) {
         Some(dir) => {
             if dir.as_os_str().is_empty() {
                 return Err(ConfigError::EmptyChangelogDir);
@@ -1427,5 +1489,275 @@ packages: (
             multi.resolve_target(Some("missing")).unwrap_err(),
             ConfigError::UnknownPackage { ref name } if name == "missing"
         ));
+    }
+
+    #[test]
+    fn parses_repo_release_ctmt() {
+        let cfg = Config::from_ctmt(include_str!("../../../.config/sisho/release.ctmt")).unwrap();
+        assert_eq!(cfg.packages.len(), 1);
+        let pkg = &cfg.packages["sisho-release"];
+        assert_eq!(pkg.tag_prefix, "v");
+        assert!(pkg.paths.is_empty());
+        assert_eq!(pkg.cargo_packages, None);
+        assert_eq!(pkg.version_files.len(), 1);
+        assert_eq!(
+            pkg.version_files[0].path,
+            PathBuf::from("nix/pkgs/sisho-release.nix")
+        );
+        let nix_sample = "  version = \"0.1.1\";\n";
+        let m = pkg.version_files[0].program().find(nix_sample).unwrap();
+        let cap = m.get("version").unwrap();
+        assert_eq!(&nix_sample[cap.start..cap.end], "0.1.1");
+        assert_eq!(
+            pkg.changelog.blueprint,
+            Some(PathBuf::from("tmtroot/schema/changelog.blueprint.tmt"))
+        );
+        assert!(pkg.changelog.enabled);
+        assert_eq!(pkg.changelog.dir, PathBuf::from(DEFAULT_CHANGELOG_DIR));
+    }
+
+    #[test]
+    fn parses_scope_syntax_and_nested_changelog() {
+        let ctmt = r#"
+changelog {
+  enabled: true
+  dir: "tmtroot/changelog"
+  title: "Release {version}"
+}
+
+packages {
+  sisho-release {
+    tag_prefix: v
+    paths: ("app/**", "crates/**")
+    cargo_packages: ("sisho-release")
+    version_files: (
+      (path: "nix/pkgs/sisho-release.nix", pattern: [version = "<?version(version)>";])
+    )
+    changelog {
+      blueprint: "tmtroot/schema/changelog.blueprint.tmt"
+    }
+  }
+}
+"#;
+        let cfg = Config::from_ctmt(ctmt).unwrap();
+        assert!(cfg.changelog.enabled);
+        assert_eq!(cfg.changelog.dir, PathBuf::from("tmtroot/changelog"));
+        assert_eq!(cfg.changelog.title, "Release {version}");
+
+        let pkg = &cfg.packages["sisho-release"];
+        assert_eq!(pkg.tag_prefix, "v");
+        assert_eq!(pkg.paths, vec!["app/**", "crates/**"]);
+        assert_eq!(pkg.cargo_packages, Some(vec!["sisho-release".to_string()]));
+        assert_eq!(pkg.version_files.len(), 1);
+        assert_eq!(
+            pkg.version_files[0].path,
+            PathBuf::from("nix/pkgs/sisho-release.nix")
+        );
+        assert!(pkg.changelog.enabled);
+        assert_eq!(pkg.changelog.dir, PathBuf::from("tmtroot/changelog"));
+        assert_eq!(pkg.changelog.title, "Release {version}");
+        assert_eq!(
+            pkg.changelog.blueprint,
+            Some(PathBuf::from("tmtroot/schema/changelog.blueprint.tmt"))
+        );
+    }
+
+    #[test]
+    fn parses_dotted_scopes_and_reopened_merges() {
+        let single_dotted = Config::from_ctmt(
+            r#"
+packages.sisho-release {
+  tag_prefix: v
+  version_files: (
+    (path: "nix/pkgs/sisho-release.nix", pattern: [version = "<?version(version)>";])
+  )
+  changelog.blueprint: "tmtroot/schema/changelog.blueprint.tmt"
+}
+"#,
+        )
+        .unwrap();
+        assert_eq!(single_dotted.packages.len(), 1);
+        let sisho = &single_dotted.packages["sisho-release"];
+        assert_eq!(sisho.tag_prefix, "v");
+        assert_eq!(
+            sisho.changelog.blueprint,
+            Some(PathBuf::from("tmtroot/schema/changelog.blueprint.tmt"))
+        );
+
+        let multi_dotted = Config::from_ctmt(
+            r#"
+changelog.dir: "docs/releases"
+changelog.title: "v{version}"
+
+packages.api {
+  paths: ("api/**")
+  cargo_packages: ("my-api")
+}
+
+packages.web {
+  tag_prefix: "web@"
+  paths: ("web/**")
+  cargo_packages: ()
+  changelog.enabled: false
+  changelog.dir: "web/changelog"
+}
+
+packages {
+  cli {
+    paths: ("cli/**")
+  }
+}
+"#,
+        )
+        .unwrap();
+        assert_eq!(multi_dotted.changelog.dir, PathBuf::from("docs/releases"));
+        assert_eq!(multi_dotted.changelog.title, "v{version}");
+        assert_eq!(multi_dotted.packages.len(), 3);
+
+        let api = &multi_dotted.packages["api"];
+        assert_eq!(api.tag_prefix, "api-v");
+        assert_eq!(api.paths, vec!["api/**"]);
+        assert_eq!(api.cargo_packages, Some(vec!["my-api".to_string()]));
+        assert!(api.changelog.enabled);
+        assert_eq!(api.changelog.dir, PathBuf::from("docs/releases"));
+        assert_eq!(api.changelog.title, "v{version}");
+
+        let web = &multi_dotted.packages["web"];
+        assert_eq!(web.tag_prefix, "web@");
+        assert_eq!(web.paths, vec!["web/**"]);
+        assert_eq!(web.cargo_packages, Some(vec![]));
+        assert!(!web.changelog.enabled);
+        assert_eq!(web.changelog.dir, PathBuf::from("web/changelog"));
+        assert_eq!(web.changelog.title, "v{version}");
+
+        let cli = &multi_dotted.packages["cli"];
+        assert_eq!(cli.tag_prefix, "cli-v");
+        assert_eq!(cli.paths, vec!["cli/**"]);
+    }
+
+    #[test]
+    fn parses_positional_and_mixed_version_files() {
+        let cfg = Config::from_ctmt(
+            r#"
+packages.app {
+  version_files: (
+    ("nix/pkgs/sisho-release.nix", [version = "<?version(version)>";])
+    ("README.md", pattern: [my-app = "<?version(version)>"])
+    (path: "package.json", pattern: ["version": "<?version(version)>"])
+  )
+}
+"#,
+        )
+        .unwrap();
+        let files = &cfg.packages["app"].version_files;
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[0].path, PathBuf::from("nix/pkgs/sisho-release.nix"));
+        assert_eq!(files[1].path, PathBuf::from("README.md"));
+        assert_eq!(files[2].path, PathBuf::from("package.json"));
+    }
+
+    #[test]
+    fn rejects_invalid_positional_and_duplicate_version_file_entries() {
+        let cases = [
+            r#"
+packages.app {
+  version_files: (
+    ("a.txt", path: "b.txt")
+  )
+}
+"#,
+            r#"
+packages.app {
+  version_files: (
+    ("a.txt", [v<?version(version)>], pattern: [v<?version(version)>])
+  )
+}
+"#,
+            r#"
+packages.app {
+  version_files: (
+    ("a.txt", [v<?version(version)>], "extra")
+  )
+}
+"#,
+            r#"
+packages.app {
+  version_files: (
+    ("a.txt")
+  )
+}
+"#,
+            r#"
+packages.app {
+  version_files: (
+    ()
+  )
+}
+"#,
+            r#"
+packages.app {
+  version_files: (
+    (path: "a.txt", "b.txt")
+  )
+}
+"#,
+        ];
+
+        for ctmt in cases {
+            let err = Config::from_ctmt(ctmt).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::Ctmt(_)),
+                "expected Ctmt error for:\n{ctmt}\ngot: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn handles_quoted_and_unquoted_dotted_package_names() {
+        let quoted = Config::from_ctmt(
+            r#"
+packages {
+  "my.pkg" {
+    tag_prefix: "my-"
+  }
+}
+"#,
+        )
+        .unwrap();
+        assert_eq!(quoted.packages.len(), 1);
+        assert_eq!(quoted.packages["my.pkg"].tag_prefix, "my-");
+
+        let unquoted = Config::from_ctmt(
+            r#"
+packages {
+  my.pkg {
+    tag_prefix: "my-"
+  }
+}
+"#,
+        )
+        .unwrap_err();
+        assert!(matches!(unquoted, ConfigError::Ctmt(_)));
+    }
+
+    #[test]
+    fn rejects_colon_scope_syntax_empty_scope_and_bare_root_value() {
+        for bad in [
+            "packages: { app {} }\n",
+            "changelog: { enabled: false }\npackages { app {} }\n",
+            "42\n",
+        ] {
+            let err = Config::from_ctmt(bad).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::Ctmt(_)),
+                "expected Ctmt error for {bad:?}, got {err:?}"
+            );
+        }
+
+        let empty_scope = Config::from_ctmt("packages {}\n").unwrap_err();
+        assert!(matches!(empty_scope, ConfigError::EmptyPackages));
+
+        let empty_pkg = Config::from_ctmt("packages { app {} }\n").unwrap();
+        assert_eq!(empty_pkg.packages["app"].tag_prefix, DEFAULT_TAG_PREFIX);
     }
 }

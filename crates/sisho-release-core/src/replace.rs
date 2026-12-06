@@ -27,11 +27,9 @@ pub enum ReplaceError {
 impl fmt::Display for ReplaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoMatch { path } => write!(
-                f,
-                "version pattern matched 0 times in `{}`",
-                path.display()
-            ),
+            Self::NoMatch { path } => {
+                write!(f, "version pattern matched 0 times in `{}`", path.display())
+            }
             Self::UnmatchedCapture { path } => write!(
                 f,
                 "version capture did not match inside pattern match in `{}`",
@@ -71,12 +69,11 @@ pub fn extract_with_program(
         path: path.to_path_buf(),
     })?;
     let has_named_version = program_has_named_version(program);
-    let cap =
-        select_version_capture(&m, has_named_version).ok_or_else(|| {
-            ReplaceError::UnmatchedCapture {
-                path: path.to_path_buf(),
-            }
-        })?;
+    let cap = select_version_capture(&m, has_named_version).ok_or_else(|| {
+        ReplaceError::UnmatchedCapture {
+            path: path.to_path_buf(),
+        }
+    })?;
     let raw = &content[cap.start..cap.end];
     Version::parse(raw).map_err(|source| ReplaceError::InvalidVersion {
         path: path.to_path_buf(),
@@ -167,16 +164,16 @@ mod tests {
     fn replaces_named_version_capture() {
         let cfg = Config::from_ctmt(
             r#"
-packages: (
-  app: (
+packages {
+  app {
     version_files: (
       (
-        path: "package.json",
-        pattern: ["version":<?many>[<?space>]"<?version(version)>"],
-      ),
-    ),
-  ),
-)
+        path: "package.json"
+        pattern: ["version":<?many>[<?space>]"<?version(version)>"]
+      )
+    )
+  }
+}
 "#,
         )
         .unwrap();
@@ -195,16 +192,16 @@ packages: (
     fn replaces_fallback_capture_across_multiple_matches() {
         let cfg = Config::from_ctmt(
             r#"
-packages: (
-  app: (
+packages {
+  app {
     version_files: (
       (
-        path: "README.md",
-        pattern: [my-crate = "<?version(ver)>"],
-      ),
-    ),
-  ),
-)
+        path: "README.md"
+        pattern: [my-crate = "<?version(ver)>"]
+      )
+    )
+  }
+}
 "#,
         )
         .unwrap();
@@ -223,16 +220,16 @@ packages: (
     fn replaces_semver_with_prerelease_and_build() {
         let cfg = Config::from_ctmt(
             r#"
-packages: (
-  app: (
+packages {
+  app {
     version_files: (
       (
-        path: "Cargo.toml",
-        pattern: [version = "<?version(version){pre: true, build: true}>"],
-      ),
-    ),
-  ),
-)
+        path: "Cargo.toml"
+        pattern: [version = "<?version(version){pre: true, build: true}>"]
+      )
+    )
+  }
+}
 "#,
         )
         .unwrap();
@@ -251,16 +248,16 @@ packages: (
     fn errors_when_pattern_matches_zero_times() {
         let cfg = Config::from_ctmt(
             r#"
-packages: (
-  app: (
+packages {
+  app {
     version_files: (
       (
-        path: "package.json",
-        pattern: ["version": "<?version(version)>"],
-      ),
-    ),
-  ),
-)
+        path: "package.json"
+        pattern: ["version": "<?version(version)>"]
+      )
+    )
+  }
+}
 "#,
         )
         .unwrap();
@@ -278,20 +275,20 @@ packages: (
     fn extracts_version_from_named_and_fallback_capture() {
         let cfg = Config::from_ctmt(
             r#"
-packages: (
-  app: (
+packages {
+  app {
     version_files: (
       (
-        path: "package.json",
-        pattern: ["version": "<?version(version)>"],
-      ),
+        path: "package.json"
+        pattern: ["version": "<?version(version)>"]
+      )
       (
-        path: "README.md",
-        pattern: [my-crate = "<?version(ver)>"],
-      ),
-    ),
-  ),
-)
+        path: "README.md"
+        pattern: [my-crate = "<?version(ver)>"]
+      )
+    )
+  }
+}
 "#,
         )
         .unwrap();
@@ -313,16 +310,16 @@ packages: (
     fn extract_version_errors_on_zero_matches_or_invalid_semver() {
         let cfg = Config::from_ctmt(
             r#"
-packages: (
-  app: (
+packages {
+  app {
     version_files: (
       (
-        path: "package.json",
-        pattern: ["version": "<?many1(version)>[<?not_chars("\"")>]"],
-      ),
-    ),
-  ),
-)
+        path: "package.json"
+        pattern: ["version": "<?many1(version)>[<?not_chars("\"")>]"]
+      )
+    )
+  }
+}
 "#,
         )
         .unwrap();
@@ -347,16 +344,16 @@ packages: (
     fn extract_version_errors_on_unmatched_capture() {
         let cfg = Config::from_ctmt(
             r#"
-packages: (
-  app: (
+packages {
+  app {
     version_files: (
       (
-        path: "version.txt",
-        pattern: [version: <?alt(([<?version(version)>], [dev]))>],
-      ),
-    ),
-  ),
-)
+        path: "version.txt"
+        pattern: [version: <?alt(([<?version(version)>], [dev]))>]
+      )
+    )
+  }
+}
 "#,
         )
         .unwrap();

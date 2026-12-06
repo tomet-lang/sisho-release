@@ -1,11 +1,9 @@
-packages: (
-  sisho-release: (
+packages {
+  sisho-release {
     tag_prefix: v
     version_files: (
-      (
-        path: "nix/pkgs/sisho-release.nix"
-        pattern: [version = "<?version(version)>";]
-    ) )
-    changelog: (
+      (path: "nix/pkgs/sisho-release.nix", pattern: [version = "<?version(version)>";])
+    )
+    changelog {
       blueprint: "tmtroot/schema/changelog.blueprint.tmt"
-) ) )
+} } }

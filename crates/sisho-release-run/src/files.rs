@@ -47,7 +47,7 @@ pub fn read_target_cargo_version(root: &Path, pkg_name: &str) -> Result<Option<V
     bail!("unknown Cargo package `{pkg_name}` (not found in workspace Cargo.toml manifests)")
 }
 
-/// Reads and extracts the baseline version from a configured `[[version_files]]` entry.
+/// Reads and extracts the baseline version from a configured `version_files` entry.
 pub fn read_version_file_version(root: &Path, vf: &VersionFile) -> Result<Version> {
     let abs_path = root.join(&vf.path);
     let content = fs::read_to_string(&abs_path)
@@ -57,7 +57,7 @@ pub fn read_version_file_version(root: &Path, vf: &VersionFile) -> Result<Versio
 }
 
 /// Discovers `Cargo.toml` (root + workspace members), `Cargo.lock`, and configured
-/// `[[version_files]]` for `target`, returning the planned file updates for `next_version`.
+/// `version_files` for `target`, returning the planned file updates for `next_version`.
 pub fn plan_file_updates(
     root: &Path,
     target: &ReleaseTarget<'_>,
@@ -97,7 +97,7 @@ pub fn plan_file_updates(
             }
         }
         Some([]) => {
-            // Explicitly configured with `cargo_packages = []`: skip Cargo.toml / Cargo.lock.
+            // Explicitly configured with `cargo_packages: ()`: skip Cargo.toml / Cargo.lock.
         }
         Some(pkgs) => {
             let manifests = discover_cargo_manifests(root)?;
@@ -141,8 +141,7 @@ pub fn plan_file_updates(
                 }
             }
 
-            if let Some(lock_update) =
-                plan_cargo_lock_update(root, &target_packages, next_version)?
+            if let Some(lock_update) = plan_cargo_lock_update(root, &target_packages, next_version)?
             {
                 updates.push(lock_update);
             }
@@ -299,7 +298,7 @@ mod tests {
         fs::create_dir_all(&config_dir).unwrap();
         fs::write(
             config_dir.join("release.ctmt"),
-            "changelog: (\n  enabled: false\n  dir: \"custom/changelog\"\n)\npackages: (\n  app: ()\n)\n",
+            "changelog {\n  enabled: false\n  dir: \"custom/changelog\"\n}\npackages {\n  app {}\n}\n",
         )
         .unwrap();
 
@@ -318,7 +317,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join("sisho-release.ctmt"),
-            "changelog: (\n  dir: \"fallback/changelog\"\n)\npackages: (\n  app: ()\n)\n",
+            "changelog {\n  dir: \"fallback/changelog\"\n}\npackages {\n  app {}\n}\n",
         )
         .unwrap();
 
@@ -354,7 +353,7 @@ mod tests {
         fs::create_dir_all(&config_dir).unwrap();
         fs::write(
             config_dir.join("sisho-release.ctmt"),
-            "changelog: (\n  enabled: false\n  dir: \"dashed/changelog\"\n)\npackages: (\n  app: ()\n)\n",
+            "changelog {\n  enabled: false\n  dir: \"dashed/changelog\"\n}\npackages {\n  app {}\n}\n",
         )
         .unwrap();
 
@@ -370,12 +369,17 @@ mod tests {
         let sisho_dir = dir_with_subdir.path().join(".config/sisho");
         fs::create_dir_all(&sisho_dir).unwrap();
         fs::write(sisho_dir.join("release.ctmt"), "").unwrap();
-        fs::write(dir_with_subdir.path().join(".config/sisho-release.ctmt"), "").unwrap();
+        fs::write(
+            dir_with_subdir.path().join(".config/sisho-release.ctmt"),
+            "",
+        )
+        .unwrap();
 
         let err = load_config(dir_with_subdir.path()).unwrap_err();
         let msg = err.to_string();
         assert!(
-            msg.contains(".config/sisho/release.ctmt") && msg.contains(".config/sisho-release.ctmt"),
+            msg.contains(".config/sisho/release.ctmt")
+                && msg.contains(".config/sisho-release.ctmt"),
             "expected ambiguity error mentioning both paths, got: {msg}"
         );
 
