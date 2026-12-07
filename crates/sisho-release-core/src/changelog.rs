@@ -24,8 +24,8 @@
 //!
 //! # Tomet AST rendering
 //!
-//! The document is constructed directly as a [`tomet_ast::File`] and serialized with
-//! [`tomet_printer::document_to_tm_with_config`], so special Tomet characters in commit
+//! The document is constructed directly as a [`tomet_ast::Document`] and serialized with
+//! [`tomet_printer::document_to_tmt_with_config`], so special Tomet characters in commit
 //! descriptions (`$`, `{$ ... }`, `$(...)`, `@name(...)`, `[...]`, `#(id)`, `|`, `` ` ``) are
 //! escaped automatically by the printer while respecting vault/folder formatting rules.
 
@@ -36,14 +36,14 @@ use std::sync::Arc;
 use git_cliff_core::commit::Commit;
 use semver::Version;
 use tomet_ast::{
-    Block, Data, Element, File, Inline, InterpExprKind, Interpolation, List, ListItem, Name,
-    Paragraph, Placement, Section, Text, Value,
+    Block, Data, Document, Element, ExprKind, Expression, Inline, List, ListItem, Name, Paragraph,
+    Placement, Section, Text, Value,
 };
 use tomet_expr::{DocRef, EvalContext, MemoryResolver, VarError, var_scope};
 use tomet_position::LineIndex;
 use tomet_scalar::Scalar;
 use tomet_span::Span;
-use tomet_transform::{FixedSource, SeatProblem};
+use tomet_transform::{FixedSource, SlotProblem};
 
 /// Errors returned when instantiating a changelog page from a Tomet blueprint.
 #[derive(Debug)]
@@ -54,8 +54,8 @@ pub enum ChangelogError {
     VarScope(VarError),
     /// One or more blueprint `::var` declarations have no value and no `default`.
     UnsetVars(Vec<String>),
-    /// One or more blueprint type seats could not be filled.
-    SeatsNotFilled(String),
+    /// One or more blueprint type slots could not be filled.
+    SlotsNotFilled(String),
 }
 
 impl fmt::Display for ChangelogError {
@@ -68,7 +68,7 @@ impl fmt::Display for ChangelogError {
                 "unset changelog blueprint variables without default: {}",
                 names.join(", ")
             ),
-            Self::SeatsNotFilled(msg) => write!(f, "{msg}"),
+            Self::SlotsNotFilled(msg) => write!(f, "{msg}"),
         }
     }
 }
@@ -77,7 +77,7 @@ impl std::error::Error for ChangelogError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::VarScope(err) => Some(err),
-            Self::Parse(_) | Self::UnsetVars(_) | Self::SeatsNotFilled(_) => None,
+            Self::Parse(_) | Self::UnsetVars(_) | Self::SlotsNotFilled(_) => None,
         }
     }
 }
@@ -191,7 +191,7 @@ pub fn format_template(template: &str, version: &Version) -> String {
         .replace("{patch}", &version.patch.to_string())
 }
 
-/// Builds a [`tomet_ast::File`] for a release changelog page.
+/// Builds a [`tomet_ast::Document`] for a release changelog page.
 ///
 /// The generated document has a level-1 heading formatted from `title_template` via
 /// [`format_template`] (e.g., `=[0.2.0]` for `{version}`), an optional release date
@@ -203,7 +203,7 @@ pub fn build_document<'a>(
     title_template: &str,
     release_date: Option<&str>,
     messages: impl IntoIterator<Item = &'a str>,
-) -> File {
+) -> Document {
     let grouped = group_commits(messages);
     let mut root_blocks = Vec::new();
 
@@ -220,12 +220,12 @@ pub fn build_document<'a>(
     let mut root = Section::new(1, vec![Inline::Text(Text::from(title))], Span::dummy());
     root.blocks = root_blocks;
 
-    File::new(Vec::new(), vec![Block::Section(root)], Span::dummy())
+    Document::new(Vec::new(), vec![Block::Section(root)], Span::dummy())
 }
 
-/// Builds a [`tomet_ast::File`] for a release changelog page by instantiating a Tomet blueprint.
+/// Builds a [`tomet_ast::Document`] for a release changelog page by instantiating a Tomet blueprint.
 ///
-/// The blueprint is parsed with [`tomet_ast_parser::parse_file`], its `::var` declarations are
+/// The blueprint is parsed with [`tomet_ast_parser::parse_document`], its `::var` declarations are
 /// populated from `version` (`version`, `major`, `minor`, `patch`), `release_date` (`date`,
 /// when `Some` and non-empty), and commit blocks (`changes`, `breaking`, `features`, `fixes`,
 /// `perf`, `other` as `Value::Blocks`), filtered to only variables declared in the blueprint or
@@ -242,8 +242,8 @@ pub fn build_document_from_blueprint<'a>(
     release_date: Option<&str>,
     messages: impl IntoIterator<Item = &'a str>,
     config: &tomet_config::Config,
-) -> Result<File, ChangelogError> {
-    let mut doc = tomet_ast_parser::parse_file(blueprint_src)
+) -> Result<Document, ChangelogError> {
+    let mut doc = tomet_ast_parser::parse_document(blueprint_src)
         .map_err(|err| ChangelogError::Parse(err.to_string()))?;
 
     let self_doc = DocRef(target_rel_path.to_string_lossy().replace('\\', "/"));
@@ -339,14 +339,14 @@ pub fn build_document_from_blueprint<'a>(
         .unwrap_or_else(|| FixedSource::at("1970-01-01T00:00:00Z").expect("valid epoch"));
 
     tomet_eval::instantiate_blueprint(&mut doc, &cx, &source).map_err(|problems| {
-        ChangelogError::SeatsNotFilled(format_seat_problems(blueprint_src, &problems))
+        ChangelogError::SlotsNotFilled(format_slot_problems(blueprint_src, &problems))
     })?;
 
     Ok(doc)
 }
 
 /// Renders a release changelog page as `.tmt` source text using
-/// [`tomet_printer::document_to_tm_with_config`].
+/// [`tomet_printer::document_to_tmt_with_config`].
 pub fn render_page<'a>(
     version: &Version,
     title_template: &str,
@@ -355,11 +355,11 @@ pub fn render_page<'a>(
     config: &tomet_config::Config,
 ) -> String {
     let doc = build_document(version, title_template, release_date, messages);
-    tomet_printer::document_to_tm_with_config(&doc, config)
+    tomet_printer::document_to_tmt_with_config(&doc, config)
 }
 
 /// Renders a release changelog page as `.tmt` source text from a Tomet blueprint using
-/// [`tomet_printer::document_to_tm_with_config`].
+/// [`tomet_printer::document_to_tmt_with_config`].
 pub fn render_page_from_blueprint<'a>(
     blueprint_src: &str,
     target_rel_path: &Path,
@@ -376,15 +376,15 @@ pub fn render_page_from_blueprint<'a>(
         messages,
         config,
     )?;
-    Ok(tomet_printer::document_to_tm_with_config(&doc, config))
+    Ok(tomet_printer::document_to_tmt_with_config(&doc, config))
 }
 
-fn is_var_changes_interp(interp: &Interpolation) -> bool {
+fn is_var_changes_expr(expr: &Expression) -> bool {
     matches!(
-        &interp.expr.kind,
-        InterpExprKind::Member { object, member }
+        &expr.expr.kind,
+        ExprKind::Member { object, member }
             if member == "changes"
-                && matches!(&object.kind, InterpExprKind::Identifier(name) if name == "var")
+                && matches!(&object.kind, ExprKind::Identifier(name) if name == "var")
     )
 }
 
@@ -394,7 +394,7 @@ fn find_changes_level_in_blocks(
 ) -> Option<usize> {
     for block in blocks {
         match block {
-            Block::Interp(interp) if is_var_changes_interp(interp) => {
+            Block::Expr(expr) if is_var_changes_expr(expr) => {
                 return Some(enclosing_section_level.map_or(2, |lvl| lvl.saturating_add(1)));
             }
             Block::Section(section) => {
@@ -429,15 +429,18 @@ fn grouped_commit_sections(grouped: &GroupedCommits, level: usize) -> Vec<Block>
         .into_iter()
         .filter(|(_, entries)| !entries.is_empty())
         .map(|(heading, entries)| {
-            let mut section =
-                Section::new(level, vec![Inline::Text(Text::from(heading))], Span::dummy());
+            let mut section = Section::new(
+                level,
+                vec![Inline::Text(Text::from(heading))],
+                Span::dummy(),
+            );
             section.blocks.push(Block::List(commit_list(entries)));
             Block::Section(section)
         })
         .collect()
 }
 
-fn format_seat_problems(src: &str, problems: &[SeatProblem]) -> String {
+fn format_slot_problems(src: &str, problems: &[SlotProblem]) -> String {
     let index = LineIndex::new(src);
     let mut lines = Vec::with_capacity(problems.len() + 1);
     for problem in problems {
@@ -445,8 +448,8 @@ fn format_seat_problems(src: &str, problems: &[SeatProblem]) -> String {
         lines.push(format!("{}:{}: error: {problem}", at.line, at.column));
     }
     let summary = match problems.len() {
-        1 => "1 type seat in changelog blueprint cannot be filled".to_string(),
-        n => format!("{n} type seats in changelog blueprint cannot be filled"),
+        1 => "1 type slot in changelog blueprint cannot be filled".to_string(),
+        n => format!("{n} type slots in changelog blueprint cannot be filled"),
     };
     lines.push(summary);
     lines.join("\n")
@@ -592,7 +595,7 @@ mod tests {
         assert!(rendered.contains("@strong[core]: rename config key"));
         assert!(rendered.contains("@strong[cli]: support --dry-run"));
 
-        let parsed = tomet_ast_parser::parse_file(&rendered)
+        let parsed = tomet_ast_parser::parse_document(&rendered)
             .expect("rendered changelog .tmt must parse without syntax errors");
         assert_eq!(parsed.body.len(), 1);
     }
@@ -610,7 +613,7 @@ mod tests {
         assert!(!rendered.contains("Released on"));
         assert!(!rendered.contains("==["));
 
-        let parsed = tomet_ast_parser::parse_file(&rendered).unwrap();
+        let parsed = tomet_ast_parser::parse_document(&rendered).unwrap();
         assert_eq!(parsed.body.len(), 1);
     }
 
@@ -629,10 +632,10 @@ mod tests {
             tricky,
             &tomet_config::Config::default(),
         );
-        let parsed = tomet_ast_parser::parse_file(&rendered)
+        let parsed = tomet_ast_parser::parse_document(&rendered)
             .expect("rendered changelog with tricky characters must parse cleanly");
 
-        let re_rendered = tomet_printer::document_to_tm(&parsed);
+        let re_rendered = tomet_printer::document_to_tmt(&parsed);
         assert_eq!(re_rendered, rendered);
     }
 
@@ -663,10 +666,7 @@ mod tests {
             format_template("{major}.{minor}/{version}.tmt", &v),
             "1.2/1.2.3.tmt"
         );
-        assert_eq!(
-            format_template("v{major}.{minor}.{patch}", &v),
-            "v1.2.3"
-        );
+        assert_eq!(format_template("v{major}.{minor}.{patch}", &v), "v1.2.3");
     }
 
     #[test]
@@ -684,7 +684,11 @@ mod tests {
     #[test]
     fn computes_page_path() {
         assert_eq!(
-            page_path(Path::new("tmtroot/changelog"), "{version}.tmt", &ver("0.2.0")),
+            page_path(
+                Path::new("tmtroot/changelog"),
+                "{version}.tmt",
+                &ver("0.2.0")
+            ),
             PathBuf::from("tmtroot/changelog/0.2.0.tmt")
         );
         assert_eq!(
@@ -754,7 +758,7 @@ $(var.changes)
         assert!(rendered.contains("==[Features]"));
         assert!(rendered.contains("==[Fixes]"));
 
-        let parsed = tomet_ast_parser::parse_file(&rendered)
+        let parsed = tomet_ast_parser::parse_document(&rendered)
             .expect("rendered blueprint changelog must re-parse cleanly");
         assert_eq!(parsed.body.len(), 1);
         let Block::Section(root) = &parsed.body[0] else {
@@ -785,11 +789,11 @@ $(var.changes)
         assert!(rendered.contains("=[v1.2.3]"));
         assert!(!rendered.contains("==[Features]"));
         assert!(!rendered.contains("initial release"));
-        tomet_ast_parser::parse_file(&rendered).expect("rendered output must parse");
+        tomet_ast_parser::parse_document(&rendered).expect("rendered output must parse");
     }
 
     #[test]
-    fn renders_page_from_blueprint_with_date_seat() {
+    fn renders_page_from_blueprint_with_date_slot() {
         let blueprint = r#"::kind(blueprint)
 ::blueprint(changelog)
 ::var(version: (type: string))
@@ -806,10 +810,10 @@ $(var.changes)
             ["fix: bug"],
             &tomet_config::Config::default(),
         )
-        .expect("date seat should be filled from FixedSource");
+        .expect("date slot should be filled from FixedSource");
 
         assert!(rendered.contains("released: 2026-12-02"));
-        tomet_ast_parser::parse_file(&rendered).expect("rendered output must parse");
+        tomet_ast_parser::parse_document(&rendered).expect("rendered output must parse");
     }
 
     #[test]
@@ -835,7 +839,7 @@ $(var.changes)
 
         assert!(rendered.contains("Summary paragraph."));
         assert!(rendered.contains("==[Features]"));
-        tomet_ast_parser::parse_file(&rendered).expect("rendered output must parse");
+        tomet_ast_parser::parse_document(&rendered).expect("rendered output must parse");
     }
 
     #[test]
@@ -879,7 +883,7 @@ Upgrade carefully.
             features_pos < notes_pos && fixes_pos < notes_pos,
             "expected commit sections before ==[Notes]:\n{rendered}"
         );
-        tomet_ast_parser::parse_file(&rendered).expect("rendered output must parse");
+        tomet_ast_parser::parse_document(&rendered).expect("rendered output must parse");
     }
 
     #[test]
@@ -912,7 +916,7 @@ $(var.changes)
             rendered.contains("===[Features]"),
             "expected level-3 ===[Features] under ==[Changes]:\n{rendered}"
         );
-        tomet_ast_parser::parse_file(&rendered).expect("rendered output must parse");
+        tomet_ast_parser::parse_document(&rendered).expect("rendered output must parse");
     }
 
     #[test]
@@ -954,12 +958,13 @@ $(var.fixes)
         assert!(rendered.contains("==[Bug Fixes]"));
         // Only one list item should be rendered since `fixes` is empty.
         assert_eq!(rendered.matches("- ").count(), 1, "\n{rendered}");
-        tomet_ast_parser::parse_file(&rendered).expect("rendered output must parse");
+        tomet_ast_parser::parse_document(&rendered).expect("rendered output must parse");
     }
 
     #[test]
-    fn errors_on_unset_var_unfilled_seat_and_parse_error() {
-        let unset_bp = "::kind(blueprint)\n::blueprint(changelog)\n::var(author: (type: string))\n\n=[ Hi ]\n";
+    fn errors_on_unset_var_unfilled_slot_and_parse_error() {
+        let unset_bp =
+            "::kind(blueprint)\n::blueprint(changelog)\n::var(author: (type: string))\n\n=[ Hi ]\n";
         let err = render_page_from_blueprint(
             unset_bp,
             Path::new("tmtroot/changelog/0.1.0.tmt"),
@@ -971,9 +976,10 @@ $(var.fixes)
         .unwrap_err();
         assert!(matches!(err, ChangelogError::UnsetVars(vars) if vars == vec!["author"]));
 
-        let seat_bp = "::kind(blueprint)\n::blueprint(changelog)\n::meta(tag: <$string>)\n\n=[ Hi ]\n";
+        let slot_bp =
+            "::kind(blueprint)\n::blueprint(changelog)\n::meta(tag: <$string>)\n\n=[ Hi ]\n";
         let err = render_page_from_blueprint(
-            seat_bp,
+            slot_bp,
             Path::new("tmtroot/changelog/0.1.0.tmt"),
             &ver("0.1.0"),
             None,
@@ -981,7 +987,7 @@ $(var.fixes)
             &tomet_config::Config::default(),
         )
         .unwrap_err();
-        assert!(matches!(err, ChangelogError::SeatsNotFilled(_)));
+        assert!(matches!(err, ChangelogError::SlotsNotFilled(_)));
 
         let bad_bp = "=[ unclosed";
         let err = render_page_from_blueprint(

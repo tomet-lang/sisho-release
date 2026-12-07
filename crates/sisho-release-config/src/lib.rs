@@ -2,7 +2,7 @@
 //!
 //! Uses `cotomet` `Scope {}` syntax (`packages { ... }`, `packages.<name> { ... }`,
 //! `changelog { ... }`) while preserving `tomet-hole` block patterns (`[...]`) in
-//! `version_files` via [`tomet_ast_parser::parse_data_file`].
+//! `version_files` via [`tomet_ast_parser::parse_data_document`].
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -303,7 +303,7 @@ impl Config {
 
     /// Parses and validates a release configuration `.ctmt` document (`.config/sisho/release.ctmt`, `.config/sisho-release.ctmt`, or `sisho-release.ctmt`).
     pub fn from_ctmt(input: &str) -> Result<Self, ConfigError> {
-        let file = tomet_ast_parser::parse_data_file(input)
+        let file = tomet_ast_parser::parse_data_document(input)
             .map_err(|e| ConfigError::Ctmt(e.to_string()))?;
         let raw = parse_raw_config(&file.body)?;
         let default_changelog = resolve_changelog(&raw.changelog, None)?;
@@ -582,9 +582,9 @@ fn parse_raw_version_file(value: &Value, item_ctx: &str) -> Result<RawVersionFil
                     )));
                 }
             },
-            Some(EntryKey::TypeSeat(_)) => {
+            Some(EntryKey::TypeSlot(_)) => {
                 return Err(ConfigError::Ctmt(format!(
-                    "expected `path` or `pattern` in `{item_ctx}`, found type-seat key"
+                    "expected `path` or `pattern` in `{item_ctx}`, found type-slot key"
                 )));
             }
         };

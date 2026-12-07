@@ -26,20 +26,20 @@ sisho-style = { git = "https://github.com/tomet-lang/sisho-ui.git", features = [
   "clap",
 ] }
 #--- Tomet ---
-tomet-ast         = { git = "https://github.com/tomet-lang/tomet.git" }
-tomet-ast-parser  = { git = "https://github.com/tomet-lang/tomet.git" }
-tomet-config      = { git = "https://github.com/tomet-lang/tomet.git" }
-tomet-eval        = { git = "https://github.com/tomet-lang/tomet.git" }
-tomet-expr        = { git = "https://github.com/tomet-lang/tomet.git" }
-tomet-load-config = { git = "https://github.com/tomet-lang/tomet.git" }
-tomet-position    = { git = "https://github.com/tomet-lang/tomet.git" }
-tomet-printer     = { git = "https://github.com/tomet-lang/tomet.git" }
-tomet-scalar      = { git = "https://github.com/tomet-lang/tomet.git" }
-tomet-semantics   = { git = "https://github.com/tomet-lang/tomet.git" }
-tomet-span        = { git = "https://github.com/tomet-lang/tomet.git" }
-tomet-transform   = { git = "https://github.com/tomet-lang/tomet.git" }
-hole-engine       = { git = "https://github.com/tomet-lang/tomet-hole.git" }
-tomet-hole        = { git = "https://github.com/tomet-lang/tomet-hole.git" }
+tomet-ast         = { git = "https://github.com/tomet-lang/tomet.git", tag = "v0.6.0" }
+tomet-ast-parser  = { git = "https://github.com/tomet-lang/tomet.git", tag = "v0.6.0" }
+tomet-config      = { git = "https://github.com/tomet-lang/tomet.git", tag = "v0.6.0" }
+tomet-eval        = { git = "https://github.com/tomet-lang/tomet.git", tag = "v0.6.0" }
+tomet-expr        = { git = "https://github.com/tomet-lang/tomet.git", tag = "v0.6.0" }
+tomet-load-config = { git = "https://github.com/tomet-lang/tomet.git", tag = "v0.6.0" }
+tomet-position    = { git = "https://github.com/tomet-lang/tomet.git", tag = "v0.6.0" }
+tomet-printer     = { git = "https://github.com/tomet-lang/tomet.git", tag = "v0.6.0" }
+tomet-scalar      = { git = "https://github.com/tomet-lang/tomet.git", tag = "v0.6.0" }
+tomet-semantics   = { git = "https://github.com/tomet-lang/tomet.git", tag = "v0.6.0" }
+tomet-span        = { git = "https://github.com/tomet-lang/tomet.git", tag = "v0.6.0" }
+tomet-transform   = { git = "https://github.com/tomet-lang/tomet.git", tag = "v0.6.0" }
+hole-engine       = { git = "https://github.com/tomet-lang/tomet-hole.git", tag = "v0.2.0" }
+tomet-hole        = { git = "https://github.com/tomet-lang/tomet-hole.git", tag = "v0.2.0" }
 #--- Crates.io ---
 anyhow         = "1"
 clap           = { version = "4.6", features = ["derive"] }
