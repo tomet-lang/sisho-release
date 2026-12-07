@@ -14,10 +14,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    Command::new(program)
-        .args(args)
-        .current_dir(root)
-        .output()
+    Command::new(program).args(args).current_dir(root).output()
 }
 
 /// Run `program` with `args` in `root`, returning the raw [`Output`].

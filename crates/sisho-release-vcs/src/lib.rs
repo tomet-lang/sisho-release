@@ -302,7 +302,10 @@ mod tests {
 
     #[test]
     fn parse_version_tag_valid_and_invalid() {
-        assert_eq!(parse_version_tag("v0.1.0", "v"), Some(Version::new(0, 1, 0)));
+        assert_eq!(
+            parse_version_tag("v0.1.0", "v"),
+            Some(Version::new(0, 1, 0))
+        );
         assert_eq!(
             parse_version_tag("v1.2.3-rc.1", "v"),
             Some(Version::parse("1.2.3-rc.1").unwrap())

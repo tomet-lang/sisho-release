@@ -18,12 +18,12 @@
   section: (
     space_inside_brackets: true
     blank_before: true
-    blank_after: true
+    blank_after:  true
   )
   list: (multiline.style.content: "box")
   code: (fence.lines: "marked")
   map: (
-    align_values: true
+    align_values:    true
     collapse_closing_parens: true
     multiline_comma: never
   )

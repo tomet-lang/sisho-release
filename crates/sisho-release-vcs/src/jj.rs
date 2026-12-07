@@ -126,14 +126,7 @@ impl Vcs for JjRepo {
 
     fn latest_version_tag(&self, tag_prefix: &str) -> Result<Option<Tag>> {
         let out = self
-            .jj(&[
-                "tag",
-                "list",
-                "-r",
-                "::@",
-                "-T",
-                r#"json(self) ++ "\n""#,
-            ])
+            .jj(&["tag", "list", "-r", "::@", "-T", r#"json(self) ++ "\n""#])
             .context("failed to list jj tags")?;
         let text = std::str::from_utf8(&out).context("jj tag list output is not valid UTF-8")?;
 
@@ -156,12 +149,13 @@ impl Vcs for JjRepo {
         };
 
         let name = tag_json.name;
-        let [target]: [String; 1] = tag_json.target.try_into().map_err(|targets: Vec<String>| {
-            anyhow::anyhow!(
-                "tag `{name}` has {} targets (conflicted or deleted)",
-                targets.len()
-            )
-        })?;
+        let [target]: [String; 1] =
+            tag_json.target.try_into().map_err(|targets: Vec<String>| {
+                anyhow::anyhow!(
+                    "tag `{name}` has {} targets (conflicted or deleted)",
+                    targets.len()
+                )
+            })?;
 
         Ok(Some(Tag {
             name,
