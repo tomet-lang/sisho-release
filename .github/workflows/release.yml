@@ -56,21 +56,26 @@ jobs:
           path: notes.md
 
   build:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-musl
+          - name: x86_64-unknown-linux-musl
+            targets: x86_64-unknown-linux-musl
             os: ubuntu-latest
-          - target: aarch64-unknown-linux-musl
+          - name: aarch64-unknown-linux-musl
+            targets: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
-          - target: x86_64-apple-darwin
+          # Build both macOS architectures on a single macos-latest runner to
+          # avoid runner-allocation cancellations from requesting two macOS
+          # runners simultaneously.
+          - name: apple-darwin
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
             os: macos-latest
-          - target: aarch64-apple-darwin
-            os: macos-latest
-          - target: x86_64-pc-windows-msvc
+          - name: x86_64-pc-windows-msvc
+            targets: x86_64-pc-windows-msvc
             os: windows-latest
     defaults:
       run:
@@ -80,41 +85,55 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
 
       - name: musl toolchain
-        if: contains(matrix.target, 'musl')
+        if: contains(matrix.targets, 'musl')
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools
-          target='${{ matrix.target }}'
-          echo "CC_${target//-/_}=musl-gcc" >> "$GITHUB_ENV"
+          IFS=',' read -ra targets <<< '${{ matrix.targets }}'
+          for target in "${targets[@]}"; do
+            echo "CC_${target//-/_}=musl-gcc" >> "$GITHUB_ENV"
+          done
 
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }} -p sisho-release
+        run: |
+          IFS=',' read -ra targets <<< '${{ matrix.targets }}'
+          for target in "${targets[@]}"; do
+            cargo build --release --locked --target "$target" -p sisho-release
+          done
 
       - name: Package
         run: |
-          name="sisho-release-${GITHUB_REF_NAME}-${{ matrix.target }}"
-          bin="target/${{ matrix.target }}/release"
-          mkdir -p "dist/$name"
-          cp README.md LICENSE-APACHE LICENSE-MIT "dist/$name/"
-          cd dist
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            cp "../$bin/sisho-release.exe" "$name/"
-            archive="$name.zip"
-            7z a "$archive" "$name" > /dev/null
-            sha256sum "$archive" > "$archive.sha256"
-          else
-            cp "../$bin/sisho-release" "$name/"
-            archive="$name.tar.gz"
-            tar -czf "$archive" "$name"
-            shasum -a 256 "$archive" > "$archive.sha256"
-          fi
+          IFS=',' read -ra targets <<< '${{ matrix.targets }}'
+          for target in "${targets[@]}"; do
+            name="sisho-release-${GITHUB_REF_NAME}-${target}"
+            bin="target/${target}/release"
+            mkdir -p "dist/$name"
+            cp README.md LICENSE-APACHE LICENSE-MIT "dist/$name/"
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              cp "$bin/sisho-release.exe" "dist/$name/"
+              (
+                cd dist
+                archive="$name.zip"
+                7z a "$archive" "$name" > /dev/null
+                sha256sum "$archive" > "$archive.sha256"
+              )
+            else
+              cp "$bin/sisho-release" "dist/$name/"
+              (
+                cd dist
+                archive="$name.tar.gz"
+                tar -czf "$archive" "$name"
+                shasum -a 256 "$archive" > "$archive.sha256"
+              )
+            fi
+          done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: sisho-release-${{ matrix.target }}
+          name: sisho-release-${{ matrix.name }}
           path: |
             dist/*.tar.gz
             dist/*.zip

@@ -1,3 +1,4 @@
+::kind(release)
 packages {
   sisho-release {
     tag_prefix: v
