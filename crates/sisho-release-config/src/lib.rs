@@ -75,6 +75,9 @@ pub struct ChangelogConfig {
     /// Optional relative path to a Tomet blueprint `.tmt` file used to instantiate
     /// per-version changelog pages.
     pub blueprint: Option<PathBuf>,
+    /// Optional relative path to the `.tmt` document that lists the changelog pages. It is
+    /// exported again with the new page, so the release commit carries both outputs.
+    pub index: Option<PathBuf>,
 }
 
 impl Default for ChangelogConfig {
@@ -85,6 +88,7 @@ impl Default for ChangelogConfig {
             filename: DEFAULT_CHANGELOG_FILENAME.to_string(),
             title: DEFAULT_CHANGELOG_TITLE.to_string(),
             blueprint: None,
+            index: None,
         }
     }
 }
@@ -131,6 +135,7 @@ struct RawChangelogConfig {
     filename: Option<String>,
     title: Option<String>,
     blueprint: Option<PathBuf>,
+    index: Option<PathBuf>,
 }
 
 struct RawVersionFile {
@@ -173,6 +178,7 @@ pub enum ConfigError {
     EmptyChangelogFilename,
     EmptyChangelogTitle,
     EmptyChangelogBlueprint,
+    EmptyChangelogIndex,
     UnsafePath {
         path: PathBuf,
     },
@@ -238,6 +244,9 @@ impl fmt::Display for ConfigError {
             Self::EmptyChangelogBlueprint => {
                 write!(f, "changelog.blueprint must not be empty")
             }
+            Self::EmptyChangelogIndex => {
+                write!(f, "changelog.index must not be empty")
+            }
             Self::UnsafePath { path } => write!(
                 f,
                 "path `{}` must be relative and must not escape the repository root",
@@ -275,6 +284,7 @@ impl std::error::Error for ConfigError {
             | Self::EmptyChangelogFilename
             | Self::EmptyChangelogTitle
             | Self::EmptyChangelogBlueprint
+            | Self::EmptyChangelogIndex
             | Self::UnsafePath { .. }
             | Self::MissingCapture { .. } => None,
         }
@@ -523,6 +533,9 @@ fn parse_raw_changelog(value: &Value, ctx: &str) -> Result<RawChangelogConfig, C
                     val,
                     &format!("{ctx}.blueprint"),
                 )?));
+            }
+            "index" => {
+                cfg.index = Some(PathBuf::from(expect_text(val, &format!("{ctx}.index"))?));
             }
             other => {
                 return Err(ConfigError::Ctmt(format!(
@@ -822,12 +835,31 @@ fn resolve_changelog(
         None => None,
     };
 
+    let index = match overlay
+        .and_then(|o| o.index.as_ref())
+        .or(base.index.as_ref())
+    {
+        Some(index) => {
+            if index.as_os_str().is_empty() {
+                return Err(ConfigError::EmptyChangelogIndex);
+            }
+            if !is_safe_relative_path(index) {
+                return Err(ConfigError::UnsafePath {
+                    path: index.clone(),
+                });
+            }
+            Some(index.clone())
+        }
+        None => None,
+    };
+
     Ok(ChangelogConfig {
         enabled,
         dir,
         filename,
         title,
         blueprint,
+        index,
     })
 }
 
@@ -1191,6 +1223,52 @@ packages: (
 "#;
         let err = Config::from_ctmt(ctmt).unwrap_err();
         assert!(matches!(err, ConfigError::EmptyChangelogBlueprint));
+    }
+
+    #[test]
+    fn parses_changelog_index_and_lets_a_package_override_it() {
+        let ctmt = r#"
+changelog: (
+  index: "tmtroot/changelog/index.tmt",
+)
+
+packages: (
+  app: (),
+  lib: (changelog: (index: "lib/changelog.tmt")),
+)
+"#;
+        let cfg = Config::from_ctmt(ctmt).unwrap();
+        assert_eq!(
+            cfg.changelog.index,
+            Some(PathBuf::from("tmtroot/changelog/index.tmt"))
+        );
+        assert_eq!(
+            cfg.packages["app"].changelog.index,
+            Some(PathBuf::from("tmtroot/changelog/index.tmt"))
+        );
+        assert_eq!(
+            cfg.packages["lib"].changelog.index,
+            Some(PathBuf::from("lib/changelog.tmt"))
+        );
+    }
+
+    #[test]
+    fn rejects_empty_or_unsafe_changelog_index() {
+        let empty = "changelog: (index: \"\")\npackages: (app: ())\n";
+        assert!(matches!(
+            Config::from_ctmt(empty).unwrap_err(),
+            ConfigError::EmptyChangelogIndex
+        ));
+        for bad in ["/etc/passwd", "../outside.tmt"] {
+            let ctmt = format!("changelog: (index: \"{bad}\")\npackages: (app: ())\n");
+            assert!(
+                matches!(
+                    Config::from_ctmt(&ctmt).unwrap_err(),
+                    ConfigError::UnsafePath { .. }
+                ),
+                "expected UnsafePath for `{bad}`"
+            );
+        }
     }
 
     #[test]

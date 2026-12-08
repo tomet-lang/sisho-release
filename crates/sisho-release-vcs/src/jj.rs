@@ -220,7 +220,21 @@ impl Vcs for JjRepo {
         Ok(text.lines().any(|line| line.trim() == tag_name))
     }
 
-    fn commit_and_tag(&self, message: &str, tag_name: &str, _paths: &[PathBuf]) -> Result<()> {
+    fn changed_paths(&self) -> Result<Vec<PathBuf>> {
+        let out = self
+            .jj(&["diff", "--name-only", "-r", "@"])
+            .context("failed to list the files changed in jj working copy `@`")?;
+        let text = std::str::from_utf8(&out).context("jj diff output is not valid UTF-8")?;
+        let mut paths: Vec<PathBuf> = text
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(PathBuf::from)
+            .collect();
+        paths.sort();
+        Ok(paths)
+    }
+
+    fn commit_and_tag(&self, message: &str, tag_name: &str) -> Result<()> {
         if self.tag_exists(tag_name)? {
             bail!("tag `{tag_name}` already exists");
         }

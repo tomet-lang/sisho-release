@@ -1,6 +1,5 @@
 //! Git backend implementation shelling out to `git`.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -164,24 +163,36 @@ impl Vcs for GitRepo {
         Ok(false)
     }
 
-    fn commit_and_tag(&self, message: &str, tag_name: &str, paths: &[PathBuf]) -> Result<()> {
+    fn changed_paths(&self) -> Result<Vec<PathBuf>> {
+        let out = self
+            .git(&["status", "--porcelain", "-z", "--untracked-files=all"])
+            .context("failed to list the files changed in the git working tree")?;
+        let text = std::str::from_utf8(&out).context("git status output is not valid UTF-8")?;
+        let mut paths = Vec::new();
+        let mut entries = text.split('\0').filter(|entry| !entry.is_empty());
+        while let Some(entry) = entries.next() {
+            let (Some(code), Some(path)) = (entry.get(..2), entry.get(3..)) else {
+                bail!("malformed git status entry `{entry}`");
+            };
+            paths.push(PathBuf::from(path));
+            // A rename or copy is followed by the path it came from.
+            if code.contains(['R', 'C']) {
+                entries.next();
+            }
+        }
+        paths.sort();
+        Ok(paths)
+    }
+
+    fn commit_and_tag(&self, message: &str, tag_name: &str) -> Result<()> {
         if self.tag_exists(tag_name)? {
             bail!("tag `{tag_name}` already exists");
         }
 
-        if paths.is_empty() {
-            self.git(&["commit", "--allow-empty", "-m", message])
-                .context("failed to create git release commit")?;
-        } else {
-            let mut add_args: Vec<OsString> = Vec::with_capacity(paths.len() + 2);
-            add_args.push(OsString::from("add"));
-            add_args.push(OsString::from("--"));
-            add_args.extend(paths.iter().map(|p| p.as_os_str().to_os_string()));
-            process::run(&self.root, "git", add_args)
-                .context("failed to stage release files in git")?;
-            self.git(&["commit", "-m", message])
-                .context("failed to create git release commit")?;
-        }
+        self.git(&["add", "--all"])
+            .context("failed to stage the release in git")?;
+        self.git(&["commit", "--allow-empty", "-m", message])
+            .context("failed to create git release commit")?;
 
         self.git(&["tag", tag_name])
             .with_context(|| format!("failed to create git tag `{tag_name}`"))?;

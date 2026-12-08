@@ -2,8 +2,9 @@
 //!
 //! Coordinates configuration loading, repository inspection via `sisho-release-vcs`,
 //! pure version/file planning via `sisho-release-core`, and writing release updates,
-//! commits, and tags back to the repository.
+//! their exports, commits, and tags back to the repository.
 
+mod export;
 mod files;
 
 use std::fmt;
@@ -35,6 +36,9 @@ pub struct ReleasePlan {
     pub commit_count: usize,
     pub next: Option<Version>,
     pub updates: Vec<FileUpdate>,
+    /// Documents `tomet-convert` exports before the commit: the changelog page when it declares
+    /// an output, and the configured changelog index.
+    pub exports: Vec<PathBuf>,
 }
 
 impl fmt::Display for ReleasePlan {
@@ -74,6 +78,12 @@ impl fmt::Display for ReleasePlan {
                     write!(f, "\nupdates:")?;
                     for update in &self.updates {
                         write!(f, "\n  {}", update.path.display())?;
+                    }
+                    if !self.exports.is_empty() {
+                        write!(f, "\nexports:")?;
+                        for source in &self.exports {
+                            write!(f, "\n  {}", source.display())?;
+                        }
                     }
                     Ok(())
                 }
@@ -212,6 +222,7 @@ fn plan_target(
         sisho_release_core::next_version(&baseline, commits.iter().map(|c| c.message.as_str()))
     };
 
+    let mut exports = Vec::new();
     let updates = match &next {
         Some(next_ver) => {
             let mut updates = files::plan_file_updates(repo.root(), target, next_ver)?;
@@ -254,7 +265,13 @@ fn plan_target(
                         &tomet_config,
                     )
                 };
+                if sisho_release_core::changelog::declares_export(&content) {
+                    exports.push(path.clone());
+                }
                 updates.push(FileUpdate { path, content });
+                if let Some(index) = &target.changelog.index {
+                    exports.push(checked_index(repo.root(), index)?);
+                }
             }
             updates
         }
@@ -270,7 +287,22 @@ fn plan_target(
         commit_count: commits.len(),
         next,
         updates,
+        exports,
     })
+}
+
+/// The configured changelog index, once it is known to exist and to declare an output: an index
+/// that writes nowhere would leave the listing in the release commit stale without a word.
+fn checked_index(root: &Path, index: &Path) -> Result<PathBuf> {
+    let source = fs::read_to_string(root.join(index))
+        .with_context(|| format!("failed to read changelog index {}", index.display()))?;
+    if !sisho_release_core::changelog::declares_export(&source) {
+        bail!(
+            "changelog index {} declares no `::export(path: ...)`, so nothing would list the new page",
+            index.display()
+        );
+    }
+    Ok(index.to_path_buf())
 }
 
 /// Executes a previously computed [`ReleasePlan`] against `repo`.
@@ -298,13 +330,14 @@ pub fn execute_release(repo: &dyn Vcs, release_plan: &ReleasePlan) -> Result<Rel
             .with_context(|| format!("failed to write {}", dest.display()))?;
     }
 
+    for source in &release_plan.exports {
+        export::export(repo.root(), source)
+            .context("the release files are written, but nothing was committed or tagged")?;
+    }
+
     let commit_message = format!("chore(release): {tag_name}");
-    let updated_paths: Vec<PathBuf> = release_plan
-        .updates
-        .iter()
-        .map(|u| u.path.clone())
-        .collect();
-    repo.commit_and_tag(&commit_message, &tag_name, &updated_paths)?;
+    let updated_paths = repo.changed_paths()?;
+    repo.commit_and_tag(&commit_message, &tag_name)?;
 
     Ok(ReleaseSummary {
         tag: tag_name,
@@ -680,8 +713,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         assert_eq!(
             summary.updated_paths,
             vec![
-                PathBuf::from("Cargo.toml"),
                 PathBuf::from("Cargo.lock"),
+                PathBuf::from("Cargo.toml"),
                 PathBuf::from("package.json"),
                 PathBuf::from("tmtroot/changelog/0.1.1.tmt"),
             ]
@@ -748,8 +781,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         assert_eq!(
             summary.updated_paths,
             vec![
-                PathBuf::from("Cargo.toml"),
                 PathBuf::from("Cargo.lock"),
+                PathBuf::from("Cargo.toml"),
                 PathBuf::from("package.json"),
                 PathBuf::from("tmtroot/changelog/0.1.1.tmt"),
             ]
@@ -904,7 +937,7 @@ packages {
         assert!(!dir.path().join("tmtroot/changelog/0.1.1.tmt").exists());
         assert_eq!(
             summary.updated_paths,
-            vec![PathBuf::from("Cargo.toml"), PathBuf::from("Cargo.lock")]
+            vec![PathBuf::from("Cargo.lock"), PathBuf::from("Cargo.toml")]
         );
     }
 
@@ -1503,5 +1536,171 @@ version = "0.1.0"
             missing_msg.contains("unknown Cargo package"),
             "expected unknown Cargo package error, got: {missing_msg}"
         );
+    }
+
+    /// A project whose changelog pages export to `docs/changelog/` and whose index lists them
+    /// with an expression and exports to `CHANGELOG.md`; 0.1.0 is already released.
+    fn setup_exported_changelog(dir: &Path, index_export: &str) {
+        setup_sample_project(dir);
+        // The vault config marks the root that a bare `::export` path is measured from.
+        fs::write(dir.join("vault.config.tmt"), "::kind(config)\n").unwrap();
+        fs::create_dir_all(dir.join("tmtroot/changelog")).unwrap();
+        fs::write(
+            dir.join("sisho-release.ctmt"),
+            r#"changelog {
+  blueprint: "tmtroot/changelog.blueprint.tmt"
+  index: "tmtroot/changelog/index.tmt"
+}
+
+packages {
+  demo {}
+}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("tmtroot/changelog.blueprint.tmt"),
+            r#"::kind(blueprint)
+::blueprint(changelog)
+::var(
+  version: (type: string)
+  date: (type: string)
+  changes: (type: string, default: "")
+)
+::export(
+  type: commonmark
+  path: {$ ("docs/changelog/", var.version, ".md").join("") }
+)
+::meta(
+  version: $(var.version)
+)
+
+=[ $(var.version) ]
+
+$(var.changes)
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("tmtroot/changelog/0.1.0.tmt"),
+            "::kind(changelog)\n::export(type: commonmark, path: docs/changelog/0.1.0.md)\n::meta(\n  version: \"0.1.0\"\n)\n\n=[ 0.1.0 ]\n\nThe first release.\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("tmtroot/changelog/index.tmt"),
+            format!(
+                "{index_export}\n\n=[ Changelog ]\n\n- {{$ addr(dir:tmtroot/changelog)::children.filter(d => d::kind == \"changelog\").sort(d => version(d::meta.version), \"desc\").map(d => d.link(d::meta.version)) }}\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    fn assert_page_and_index_exported(dir: &Path, summary: &ReleaseSummary) {
+        for path in ["docs/changelog/0.1.1.md", "CHANGELOG.md"] {
+            assert!(
+                summary.updated_paths.contains(&PathBuf::from(path)),
+                "expected {path} in {:?}",
+                summary.updated_paths
+            );
+        }
+        let page = fs::read_to_string(dir.join("docs/changelog/0.1.1.md")).unwrap();
+        assert!(page.contains("# 0.1.1"), "page:\n{page}");
+        let index = fs::read_to_string(dir.join("CHANGELOG.md")).unwrap();
+        let newest = index.find("[0.1.1](docs/changelog/0.1.1.md)");
+        let oldest = index.find("[0.1.0](docs/changelog/0.1.0.md)");
+        assert!(
+            matches!((newest, oldest), (Some(n), Some(o)) if n < o),
+            "index:\n{index}"
+        );
+    }
+
+    #[test]
+    fn git_release_commits_the_exported_page_and_index() {
+        let dir = init_git();
+        setup_exported_changelog(dir.path(), "::export(type: commonmark, path: CHANGELOG.md)");
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat: add widget");
+
+        let release_plan = plan(dir.path(), None, None).unwrap();
+        assert_eq!(
+            release_plan.exports,
+            vec![
+                PathBuf::from("tmtroot/changelog/0.1.1.tmt"),
+                PathBuf::from("tmtroot/changelog/index.tmt"),
+            ]
+        );
+        let summary = release(dir.path(), None, None).unwrap();
+        assert_page_and_index_exported(dir.path(), &summary);
+
+        let repo = vcs::open(dir.path()).unwrap();
+        assert!(repo.status().unwrap().is_clean());
+        let committed = dir.run_cmd_stdout(
+            "git",
+            &["show", "--name-only", "--pretty=format:", "v0.1.1"],
+        );
+        for path in ["docs/changelog/0.1.1.md", "CHANGELOG.md"] {
+            assert!(
+                committed.lines().any(|line| line.trim() == path),
+                "expected {path} in the release commit:\n{committed}"
+            );
+        }
+    }
+
+    #[test]
+    fn jj_release_commits_the_exported_page_and_index() {
+        let dir = init_jj();
+        setup_exported_changelog(dir.path(), "::export(type: commonmark, path: CHANGELOG.md)");
+        dir.run_cmd("jj", &["commit", "--no-pager", "-m", "chore: init"]);
+        dir.run_cmd("jj", &["tag", "set", "--no-pager", "v0.1.0", "-r", "@-"]);
+        fs::write(dir.path().join("README.md"), "hello").unwrap();
+        dir.run_cmd("jj", &["commit", "--no-pager", "-m", "feat: add widget"]);
+
+        let summary = release(dir.path(), None, None).unwrap();
+        assert_page_and_index_exported(dir.path(), &summary);
+
+        let committed =
+            dir.run_cmd_stdout("jj", &["diff", "--no-pager", "--name-only", "-r", "v0.1.1"]);
+        for path in ["docs/changelog/0.1.1.md", "CHANGELOG.md"] {
+            assert!(
+                committed.lines().any(|line| line.trim() == path),
+                "expected {path} in the release commit:\n{committed}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_index_that_writes_nowhere_or_fails_to_export_stops_the_release() {
+        let dir = init_git();
+        setup_exported_changelog(dir.path(), "::export(type: commonmark)");
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "chore: init"]);
+        dir.run_cmd("git", &["tag", "v0.1.0"]);
+        git_commit(&dir, "README.md", "hello", "feat: add widget");
+
+        let err = plan(dir.path(), None, None).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("declares no `::export(path: ...)`"),
+            "got: {err:#}"
+        );
+
+        // An output outside the vault is refused by `tomet-convert` itself.
+        fs::write(
+            dir.path().join("tmtroot/changelog/index.tmt"),
+            "::export(type: commonmark, path: ../../../outside.md)\n\n=[ Changelog ]\n",
+        )
+        .unwrap();
+        dir.run_cmd("git", &["add", "."]);
+        dir.run_cmd("git", &["commit", "-m", "fix: point the index outside"]);
+        let err = release(dir.path(), None, None).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("nothing was committed or tagged"),
+            "got: {err:#}"
+        );
+        let repo = vcs::open(dir.path()).unwrap();
+        assert!(!repo.tag_exists("v0.1.1").unwrap());
+        let head = dir.run_cmd_stdout("git", &["log", "-1", "--pretty=%s"]);
+        assert_eq!(head.trim(), "fix: point the index outside");
     }
 }

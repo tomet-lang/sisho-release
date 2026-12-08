@@ -2,7 +2,8 @@
 //!
 //! Each release gets its own `.tmt` document (e.g., `tmtroot/changelog/0.2.0.tmt`) rather than
 //! appending to a single monolithic `CHANGELOG.md`. An index over all releases is left to Tomet
-//! itself.
+//! itself: a document whose expression lists the pages. [`declares_export`] tells whether a page
+//! or that index names an output for `tomet-convert` to write.
 //!
 //! # Grouping rules
 //!
@@ -377,6 +378,16 @@ pub fn render_page_from_blueprint<'a>(
         config,
     )?;
     Ok(tomet_printer::document_to_tmt_with_config(&doc, config))
+}
+
+/// Whether the `.tmt` document `source` declares where `tomet-convert` writes it: an
+/// `::export(path: ...)`, one path or one per format. A document without one has nothing to
+/// export, and a source that does not parse declares nothing.
+pub fn declares_export(source: &str) -> bool {
+    tomet_ast_parser::parse_document(source).is_ok_and(|doc| {
+        let config = tomet_semantics::document_config(&doc);
+        config.export_path.is_some() || !config.export_paths.is_empty()
+    })
 }
 
 fn is_var_changes_expr(expr: &Expression) -> bool {
@@ -1000,5 +1011,17 @@ $(var.fixes)
         )
         .unwrap_err();
         assert!(matches!(err, ChangelogError::Parse(_)));
+    }
+
+    #[test]
+    fn declares_export_needs_a_path() {
+        assert!(declares_export(
+            "::export(type: commonmark, path: \"docs/a.md\")\n\nText.\n"
+        ));
+        assert!(declares_export(
+            "::export(type: (commonmark, html), path: (commonmark: a.md, html: a.html))\n\nText.\n"
+        ));
+        assert!(!declares_export("::export(type: commonmark)\n\nText.\n"));
+        assert!(!declares_export("=[ 0.1.0 ]\n\nText.\n"));
     }
 }

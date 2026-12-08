@@ -2,6 +2,7 @@
   craneLib,
   git,
   jujutsu,
+  tomet-convert,
 }:
 let
   src = ../..;
@@ -26,6 +27,7 @@ craneLib.buildPackage (
     nativeCheckInputs = [
       git
       jujutsu
+      tomet-convert
     ];
     preCheck = ''
       export HOME=$(mktemp -d)

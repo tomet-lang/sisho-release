@@ -43,8 +43,26 @@ packages {
 ```
 
 - `packages { <name> { ... } }` -- required release target scope (at least one package; also supports `packages.<name> { ... }`); supports `tag_prefix` (defaults to `"v"` when one package is configured, or `"<name>-v"` when multiple packages are configured), `paths` (commit path/glob filter list), `cargo_packages` (`()` to skip Cargo manifests), `version_files` (entries `(path: "...", pattern: [...])` or positional `("...", [...])` with a `tomet-hole` pattern containing `<?version(...)>`), and `changelog { ... }` (inheriting from top-level `changelog { ... }`).
-- `changelog { ... }` -- shared `.tmt` changelog page defaults inherited by all packages: `enabled` (default `true`), `dir` (default `tmtroot/changelog`), `filename` (default `"{version}.tmt"`), `title` (default `"{version}"`), and `blueprint` (optional relative path to a Tomet blueprint `.tmt` file).
+- `changelog { ... }` -- shared `.tmt` changelog page defaults inherited by all packages: `enabled` (default `true`), `dir` (default `tmtroot/changelog`), `filename` (default `"{version}.tmt"`), `title` (default `"{version}"`), `blueprint` (optional relative path to a Tomet blueprint `.tmt` file), and `index` (optional relative path to the document that lists the pages; it must declare `::export(path: ...)`).
 - Blueprint variables (`::var`) -- `version`, `major`, `minor`, `patch`, `date`, `changes` (grouped commit sections), and per-group lists (`breaking`, `features`, `fixes`, `perf`, `other`).
+
+## Exports and the release commit
+
+Before it commits, a release runs `tomet-convert` from `PATH` on the new page, when the page declares `::export(path: ...)`, and on the configured `index`. Their outputs go into the release commit with the version files and the page. Where they are written is the documents' own `::export`. If `tomet-convert` is missing or fails, nothing is committed or tagged, and the written files stay in the working copy.
+
+The release commit is the whole working copy. That is why a release refuses to start unless the working copy is clean.
+
+List the pages in the index with an expression, so that a release never edits the index:
+
+```tmt
+::export(type: commonmark, path: CHANGELOG.md)
+
+=[ Changelog ]
+
+- {$ addr(dir:tmtroot/changelog)::children.filter(d => d::kind == "changelog").sort(d => version(d::meta.version), "desc").map(d => d.link(d::meta.version)) }
+```
+
+The expression finds a page by `::kind(changelog)` and `::meta(version: "...")`. A page without them is left out of the list without an error. A blueprint gives every new page both: `::blueprint(changelog)` sets the kind, and `::meta(version: $(var.version))` the version.
 
 ## Building and Testing
 

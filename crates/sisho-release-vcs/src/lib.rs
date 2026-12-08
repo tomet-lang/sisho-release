@@ -96,9 +96,16 @@ pub trait Vcs {
     /// Return `true` if `tag_name` already exists in the repository.
     fn tag_exists(&self, tag_name: &str) -> Result<bool>;
 
-    /// Commit the modified `paths` with `message` and create `tag_name` on the
-    /// resulting release commit. Never pushes.
-    fn commit_and_tag(&self, message: &str, tag_name: &str, paths: &[PathBuf]) -> Result<()>;
+    /// The files changed in the working copy, relative to the root and sorted.
+    fn changed_paths(&self) -> Result<Vec<PathBuf>>;
+
+    /// Commit the whole working copy with `message` and create `tag_name` on the resulting
+    /// release commit. Never pushes.
+    ///
+    /// A release starts from a clean working copy ([`status`](Self::status)), so what the
+    /// working copy holds by now is what the release wrote: the version files, the changelog
+    /// page, and what `tomet-convert` exported from them.
+    fn commit_and_tag(&self, message: &str, tag_name: &str) -> Result<()>;
 }
 
 /// Detect and open the VCS repository at `path`.
@@ -428,21 +435,27 @@ mod tests {
         assert!(!repo.tag_exists("v0.1.0").unwrap());
 
         fs::write(dir.path().join("Cargo.toml"), "version = \"0.1.1\"\n").unwrap();
-        repo.commit_and_tag(
-            "chore(release): v0.1.1",
-            "v0.1.1",
-            &[PathBuf::from("Cargo.toml")],
-        )
-        .unwrap();
+        fs::create_dir_all(dir.path().join("docs/changelog")).unwrap();
+        fs::write(dir.path().join("docs/changelog/0.1.1.md"), "# 0.1.1\n").unwrap();
+        assert_eq!(
+            repo.changed_paths().unwrap(),
+            vec![
+                PathBuf::from("Cargo.toml"),
+                PathBuf::from("docs/changelog/0.1.1.md")
+            ]
+        );
+        repo.commit_and_tag("chore(release): v0.1.1", "v0.1.1")
+            .unwrap();
 
         assert!(repo.tag_exists("v0.1.1").unwrap());
         assert!(repo.status().unwrap().is_clean());
+        assert!(repo.changed_paths().unwrap().is_empty());
         let tag = repo.latest_version_tag("v").unwrap().unwrap();
         assert_eq!(tag.name, "v0.1.1");
         assert!(repo.commits_since(Some(&tag), &[]).unwrap().is_empty());
 
         let err = repo
-            .commit_and_tag("chore(release): v0.1.1", "v0.1.1", &[])
+            .commit_and_tag("chore(release): v0.1.1", "v0.1.1")
             .unwrap_err();
         assert!(err.to_string().contains("already exists"));
     }
@@ -456,21 +469,27 @@ mod tests {
         assert!(!repo.tag_exists("v0.1.0").unwrap());
 
         fs::write(dir.path().join("Cargo.toml"), "version = \"0.1.1\"\n").unwrap();
-        repo.commit_and_tag(
-            "chore(release): v0.1.1",
-            "v0.1.1",
-            &[PathBuf::from("Cargo.toml")],
-        )
-        .unwrap();
+        fs::create_dir_all(dir.path().join("docs/changelog")).unwrap();
+        fs::write(dir.path().join("docs/changelog/0.1.1.md"), "# 0.1.1\n").unwrap();
+        assert_eq!(
+            repo.changed_paths().unwrap(),
+            vec![
+                PathBuf::from("Cargo.toml"),
+                PathBuf::from("docs/changelog/0.1.1.md")
+            ]
+        );
+        repo.commit_and_tag("chore(release): v0.1.1", "v0.1.1")
+            .unwrap();
 
         assert!(repo.tag_exists("v0.1.1").unwrap());
         assert!(repo.status().unwrap().is_clean());
+        assert!(repo.changed_paths().unwrap().is_empty());
         let tag = repo.latest_version_tag("v").unwrap().unwrap();
         assert_eq!(tag.name, "v0.1.1");
         assert!(repo.commits_since(Some(&tag), &[]).unwrap().is_empty());
 
         let err = repo
-            .commit_and_tag("chore(release): v0.1.1", "v0.1.1", &[])
+            .commit_and_tag("chore(release): v0.1.1", "v0.1.1")
             .unwrap_err();
         assert!(err.to_string().contains("already exists"));
     }

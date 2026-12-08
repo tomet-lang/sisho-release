@@ -28,6 +28,7 @@ flake-parts.lib.mkFlake { inherit inputs; } {
         sisho-release = pkgs.callPackage ./pkgs/sisho-release.nix {
           inherit craneLib;
           inherit (pkgs) git jujutsu;
+          tomet-convert = inputs.tomet-convert.packages.${system}.tomet-convert;
         };
 
         ci = pkgs.linkFarm "ci" [
