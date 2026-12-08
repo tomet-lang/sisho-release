@@ -1,0 +1,24 @@
+::kind(changelog)
+
+::id(changelog-0-2-1)
+
+::export(type: commonmark, path: docs/changelog/0.2.1.md)
+
+::meta(
+  lang: en
+)
+
+@comment[Generated from tmtroot/changelog/0.2.1.tmt. Edit that, then `tomet-convert .`.]
+
+=[ 0.2.1 ]
+
+Released on 2026-12-08.
+
+==[ Features ]
+
+- @strong[changelog]: export the page and the changelog index into the release commit
+
+==[ Other ]
+
+- @strong[release]: describe the release as sisho-release makes it
+- @strong[deps]: take sisho-sdk without the jobserver re-export

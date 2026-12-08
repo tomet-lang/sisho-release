@@ -1749,7 +1749,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "sisho-release"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "sisho-release-config"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hole-engine",
  "tomet-ast",
@@ -1772,7 +1772,7 @@ dependencies = [
 
 [[package]]
 name = "sisho-release-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "git-cliff-core",
  "hole-engine",
@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "sisho-release-run"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "semver",
@@ -1809,7 +1809,7 @@ dependencies = [
 
 [[package]]
 name = "sisho-release-vcs"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "semver",
