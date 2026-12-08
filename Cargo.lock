@@ -1033,14 +1033,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jobserver-gate"
-version = "0.1.0"
-source = "git+https://github.com/tomet-lang/jobserver-gate.git#d41e76767dc948cf89df3a1440968f8dd91c4ff8"
-dependencies = [
- "jobserver",
-]
-
-[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1828,10 +1820,9 @@ dependencies = [
 
 [[package]]
 name = "sisho-sdk"
-version = "0.1.0"
-source = "git+https://github.com/tomet-lang/sisho.git#90ff1d329436561871f01ccae14f5b555c2faa65"
+version = "0.1.1"
+source = "git+https://github.com/tomet-lang/sisho.git#5b30cb9fc44018b0812a4811b1fb8ff9e22ee45a"
 dependencies = [
- "jobserver-gate",
  "repo-dirs",
  "serde",
  "serde_json",
