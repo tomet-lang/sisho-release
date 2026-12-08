@@ -1,0 +1,33 @@
+::kind(changelog)
+
+::id(changelog-0-2-0)
+
+::export(type: commonmark, path: docs/changelog/0.2.0.md)
+
+::meta(
+  lang: en
+)
+
+@comment[Generated from tmtroot/changelog/0.2.0.tmt. Edit that, then `tomet-convert .`.]
+
+=[ 0.2.0 ]
+
+Released on 2026-12-08.
+
+==[ Breaking Changes ]
+
+- support multi-package releases and switch config to .ctmt with tomet-hole
+
+==[ Features ]
+
+- @strong[tomet]: follow tomet v0.6.0 and tomet-hole v0.2.0
+- @strong[config]: add shelf.ctmt and release workflow
+- @strong[config]: update to latest cotomet Scope syntax and tomet 5197b3bd
+
+==[ Other ]
+
+- format workspace
+- @strong[release]: unify macOS targets and add release.ctmt kind header
+- @strong[catasto]: sync commonfiles (Cachix and shelf.ctmt in pages.yml)
+- put tomet-convert in the dev shell and write the declared outputs with it
+- @strong[changelog]: export 0.1.1
