@@ -346,7 +346,7 @@ pub fn execute_release(repo: &dyn Vcs, release_plan: &ReleasePlan) -> Result<Rel
     })
 }
 
-/// Loads the governing Tomet config (`vault.config.tmt` + folder layers) for the changelog
+/// Loads the governing Tomet config (`vault.ctmt` + folder layers) for the changelog
 /// directory, walking up to the nearest existing ancestor directory when `changelog_dir` does
 /// not exist yet.
 fn load_tomet_config(repo_root: &Path, changelog_dir: &Path) -> tomet_config::Config {
@@ -356,7 +356,7 @@ fn load_tomet_config(repo_root: &Path, changelog_dir: &Path) -> tomet_config::Co
             return tomet_config::Config::default();
         }
     }
-    tomet_load_config::find_config_file(&search_dir)
+    tomet_load_config::find_vault(&search_dir)
         .map(|(cfg, _, _)| cfg)
         .unwrap_or_default()
 }
@@ -1018,7 +1018,7 @@ packages {
         let dir = init_git();
         setup_sample_project(dir.path());
         fs::write(
-            dir.path().join("vault.config.tmt"),
+            dir.path().join(tomet_load_config::VAULT_FILE),
             "::format(section: (space_inside_brackets: true, blank_before: true, blank_after: true))\n",
         )
         .unwrap();
@@ -1543,7 +1543,7 @@ version = "0.1.0"
     fn setup_exported_changelog(dir: &Path, index_export: &str) {
         setup_sample_project(dir);
         // The vault config marks the root that a bare `::export` path is measured from.
-        fs::write(dir.join("vault.config.tmt"), "::kind(config)\n").unwrap();
+        fs::write(dir.join(tomet_load_config::VAULT_FILE), "::kind(vault)\n").unwrap();
         fs::create_dir_all(dir.join("tmtroot/changelog")).unwrap();
         fs::write(
             dir.join("sisho-release.ctmt"),

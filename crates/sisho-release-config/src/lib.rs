@@ -9,7 +9,7 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use hole_engine::{Pattern, Program};
-use tomet_ast::{EntryKey, Tuple, Value};
+use tomet_ast::{Bindings, EntryKey, Member, Tuple, Value};
 use tomet_scalar::Scalar;
 
 /// Default git/jj tag prefix used when only one package is configured.
@@ -315,7 +315,7 @@ impl Config {
     pub fn from_ctmt(input: &str) -> Result<Self, ConfigError> {
         let file = tomet_ast_parser::parse_data_document(input)
             .map_err(|e| ConfigError::Ctmt(e.to_string()))?;
-        let raw = parse_raw_config(&file.body)?;
+        let raw = parse_raw_config(file.body.bindings())?;
         let default_changelog = resolve_changelog(&raw.changelog, None)?;
 
         if raw.packages.is_empty() {
@@ -432,18 +432,17 @@ impl Config {
     }
 }
 
-fn parse_raw_config(value: &Value) -> Result<RawConfig, ConfigError> {
-    let tuple = expect_scope(value, "config root")?;
+fn parse_raw_config(root: &Bindings) -> Result<RawConfig, ConfigError> {
     let mut changelog = RawChangelogConfig::default();
     let mut packages = None;
 
-    for (key, val) in named_entries(tuple, "config root")? {
+    for (key, member) in named_entries(root, "config root")? {
         match key {
             "changelog" => {
-                changelog = parse_raw_changelog(val, "changelog")?;
+                changelog = parse_raw_changelog(member, "changelog")?;
             }
             "packages" => {
-                packages = Some(parse_raw_packages(val)?);
+                packages = Some(parse_raw_packages(member)?);
             }
             other => {
                 return Err(ConfigError::Ctmt(format!(
@@ -462,42 +461,44 @@ fn parse_raw_config(value: &Value) -> Result<RawConfig, ConfigError> {
     })
 }
 
-fn parse_raw_packages(value: &Value) -> Result<BTreeMap<String, RawPackageConfig>, ConfigError> {
-    let tuple = expect_scope(value, "packages")?;
+fn parse_raw_packages(member: &Member) -> Result<BTreeMap<String, RawPackageConfig>, ConfigError> {
+    let scope = expect_scope(member, "packages")?;
     let mut packages = BTreeMap::new();
-    for (name, val) in named_entries(tuple, "packages")? {
+    for (name, member) in named_entries(scope, "packages")? {
         if !is_valid_package_name(name) {
             return Err(ConfigError::InvalidPackageName {
                 name: name.to_string(),
             });
         }
         let ctx = format!("packages.{name}");
-        let pkg = parse_raw_package(val, &ctx)?;
+        let pkg = parse_raw_package(member, &ctx)?;
         packages.insert(name.to_string(), pkg);
     }
     Ok(packages)
 }
 
-fn parse_raw_package(value: &Value, ctx: &str) -> Result<RawPackageConfig, ConfigError> {
-    let tuple = expect_scope(value, ctx)?;
+fn parse_raw_package(member: &Member, ctx: &str) -> Result<RawPackageConfig, ConfigError> {
+    let scope = expect_scope(member, ctx)?;
     let mut pkg = RawPackageConfig::default();
 
-    for (key, val) in named_entries(tuple, ctx)? {
+    for (key, member) in named_entries(scope, ctx)? {
         match key {
             "tag_prefix" => {
-                pkg.tag_prefix = Some(expect_text(val, &format!("{ctx}.tag_prefix"))?);
+                pkg.tag_prefix = Some(expect_text(member, &format!("{ctx}.tag_prefix"))?);
             }
             "paths" => {
-                pkg.paths = expect_text_list(val, &format!("{ctx}.paths"))?;
+                pkg.paths = expect_text_list(member, &format!("{ctx}.paths"))?;
             }
             "cargo_packages" => {
-                pkg.cargo_packages = Some(expect_text_list(val, &format!("{ctx}.cargo_packages"))?);
+                pkg.cargo_packages =
+                    Some(expect_text_list(member, &format!("{ctx}.cargo_packages"))?);
             }
             "version_files" => {
-                pkg.version_files = parse_raw_version_files(val, &format!("{ctx}.version_files"))?;
+                pkg.version_files =
+                    parse_raw_version_files(member, &format!("{ctx}.version_files"))?;
             }
             "changelog" => {
-                pkg.changelog = parse_raw_changelog(val, &format!("{ctx}.changelog"))?;
+                pkg.changelog = parse_raw_changelog(member, &format!("{ctx}.changelog"))?;
             }
             other => {
                 return Err(ConfigError::Ctmt(format!(
@@ -510,32 +511,32 @@ fn parse_raw_package(value: &Value, ctx: &str) -> Result<RawPackageConfig, Confi
     Ok(pkg)
 }
 
-fn parse_raw_changelog(value: &Value, ctx: &str) -> Result<RawChangelogConfig, ConfigError> {
-    let tuple = expect_scope(value, ctx)?;
+fn parse_raw_changelog(member: &Member, ctx: &str) -> Result<RawChangelogConfig, ConfigError> {
+    let scope = expect_scope(member, ctx)?;
     let mut cfg = RawChangelogConfig::default();
 
-    for (key, val) in named_entries(tuple, ctx)? {
+    for (key, member) in named_entries(scope, ctx)? {
         match key {
             "enabled" => {
-                cfg.enabled = Some(expect_bool(val, &format!("{ctx}.enabled"))?);
+                cfg.enabled = Some(expect_bool(member, &format!("{ctx}.enabled"))?);
             }
             "dir" => {
-                cfg.dir = Some(PathBuf::from(expect_text(val, &format!("{ctx}.dir"))?));
+                cfg.dir = Some(PathBuf::from(expect_text(member, &format!("{ctx}.dir"))?));
             }
             "filename" => {
-                cfg.filename = Some(expect_text(val, &format!("{ctx}.filename"))?);
+                cfg.filename = Some(expect_text(member, &format!("{ctx}.filename"))?);
             }
             "title" => {
-                cfg.title = Some(expect_text(val, &format!("{ctx}.title"))?);
+                cfg.title = Some(expect_text(member, &format!("{ctx}.title"))?);
             }
             "blueprint" => {
                 cfg.blueprint = Some(PathBuf::from(expect_text(
-                    val,
+                    member,
                     &format!("{ctx}.blueprint"),
                 )?));
             }
             "index" => {
-                cfg.index = Some(PathBuf::from(expect_text(val, &format!("{ctx}.index"))?));
+                cfg.index = Some(PathBuf::from(expect_text(member, &format!("{ctx}.index"))?));
             }
             other => {
                 return Err(ConfigError::Ctmt(format!(
@@ -548,45 +549,39 @@ fn parse_raw_changelog(value: &Value, ctx: &str) -> Result<RawChangelogConfig, C
     Ok(cfg)
 }
 
-fn parse_raw_version_files(value: &Value, ctx: &str) -> Result<Vec<RawVersionFile>, ConfigError> {
-    let tuple = expect_tuple(value, ctx)?;
-    let mut out = Vec::with_capacity(tuple.len());
-
-    for (idx, entry) in tuple.entries().enumerate() {
-        if entry.key().is_some() {
-            return Err(ConfigError::Ctmt(format!(
-                "`{ctx}` must be a tuple of unnamed version file entries"
-            )));
-        }
-        let item_ctx = format!("{ctx}[{idx}]");
-        out.push(parse_raw_version_file(entry.value(), &item_ctx)?);
+fn parse_raw_version_files(member: &Member, ctx: &str) -> Result<Vec<RawVersionFile>, ConfigError> {
+    let tuple = expect_tuple(expect_value(member, ctx)?, ctx)?;
+    if !tuple.has_no_bindings() {
+        return Err(ConfigError::Ctmt(format!(
+            "`{ctx}` must be a tuple of unnamed version file entries"
+        )));
     }
-
-    Ok(out)
+    tuple
+        .unnamed()
+        .enumerate()
+        .map(|(idx, value)| parse_raw_version_file(value, &format!("{ctx}[{idx}]")))
+        .collect()
 }
 
+/// One version file: `(path, [pattern])`, or with the names `path:` and `pattern:`.
 fn parse_raw_version_file(value: &Value, item_ctx: &str) -> Result<RawVersionFile, ConfigError> {
     let item_tuple = expect_tuple(value, item_ctx)?;
     let mut path = None;
     let mut blocks = None;
-    let mut positional_index = 0usize;
 
-    for entry in item_tuple.entries() {
-        let is_pattern = match entry.key() {
-            None => {
-                let pos = positional_index;
-                positional_index += 1;
-                match pos {
-                    0 => false,
-                    1 => true,
-                    _ => {
-                        return Err(ConfigError::Ctmt(format!(
-                            "unexpected positional entry at index {pos} in `{item_ctx}`"
-                        )));
-                    }
-                }
-            }
-            Some(EntryKey::Name(key)) => match key.as_str() {
+    if item_tuple.unnamed().len() > 2 {
+        return Err(ConfigError::Ctmt(format!(
+            "unexpected positional entry at index 2 in `{item_ctx}`"
+        )));
+    }
+    let positional = item_tuple
+        .unnamed()
+        .enumerate()
+        .map(|(pos, value)| (pos == 1, value));
+    let mut named = Vec::new();
+    for (key, member) in item_tuple.bindings().entries() {
+        let is_pattern = match key {
+            EntryKey::Name(key) => match key.as_str() {
                 "path" => false,
                 "pattern" => true,
                 other => {
@@ -595,13 +590,20 @@ fn parse_raw_version_file(value: &Value, item_ctx: &str) -> Result<RawVersionFil
                     )));
                 }
             },
-            Some(EntryKey::TypeSlot(_)) => {
+            EntryKey::TypeSlot(_) => {
                 return Err(ConfigError::Ctmt(format!(
                     "expected `path` or `pattern` in `{item_ctx}`, found type-slot key"
                 )));
             }
         };
+        let ctx = if is_pattern { "pattern" } else { "path" };
+        named.push((
+            is_pattern,
+            expect_value(member, &format!("{item_ctx}.{ctx}"))?,
+        ));
+    }
 
+    for (is_pattern, value) in positional.chain(named) {
         if is_pattern {
             if blocks.is_some() {
                 return Err(ConfigError::Ctmt(format!(
@@ -609,7 +611,7 @@ fn parse_raw_version_file(value: &Value, item_ctx: &str) -> Result<RawVersionFil
                 )));
             }
             blocks = Some(expect_pattern_blocks(
-                entry.value(),
+                value,
                 &format!("{item_ctx}.pattern"),
             )?);
         } else {
@@ -618,8 +620,8 @@ fn parse_raw_version_file(value: &Value, item_ctx: &str) -> Result<RawVersionFil
                     "duplicate `path` in `{item_ctx}`"
                 )));
             }
-            path = Some(PathBuf::from(expect_text(
-                entry.value(),
+            path = Some(PathBuf::from(expect_text_value(
+                value,
                 &format!("{item_ctx}.path"),
             )?));
         }
@@ -644,13 +646,22 @@ fn expect_pattern_blocks(value: &Value, ctx: &str) -> Result<Vec<tomet_ast::Bloc
     }
 }
 
-fn expect_scope<'a>(value: &'a Value, ctx: &str) -> Result<&'a Tuple, ConfigError> {
-    match value {
-        Value::Tuple(tuple) => Ok(tuple),
-        _ => Err(ConfigError::Ctmt(format!(
-            "`{ctx}` must be a scope `{{ ... }}` or tuple `(...)`"
+/// The named entries of a group, written as a scope `name { ... }` or as a tuple of named entries
+/// `key: (...)`: the two spell the same group.
+fn expect_scope<'a>(member: &'a Member, ctx: &str) -> Result<&'a Bindings, ConfigError> {
+    match member {
+        Member::Scope(scope) => Ok(scope.bindings()),
+        Member::Value(Value::Tuple(tuple)) if tuple.has_no_items() => Ok(tuple.bindings()),
+        Member::Value(_) => Err(ConfigError::Ctmt(format!(
+            "`{ctx}` must be a scope `{{ ... }}` or tuple `(...)` of named entries"
         ))),
     }
+}
+
+fn expect_value<'a>(member: &'a Member, ctx: &str) -> Result<&'a Value, ConfigError> {
+    member
+        .as_value()
+        .ok_or_else(|| ConfigError::Ctmt(format!("`{ctx}` must be a value, not a scope")))
 }
 
 fn expect_tuple<'a>(value: &'a Value, ctx: &str) -> Result<&'a Tuple, ConfigError> {
@@ -663,47 +674,52 @@ fn expect_tuple<'a>(value: &'a Value, ctx: &str) -> Result<&'a Tuple, ConfigErro
 }
 
 fn named_entries<'a>(
-    tuple: &'a Tuple,
+    bindings: &'a Bindings,
     ctx: &str,
-) -> Result<Vec<(&'a str, &'a Value)>, ConfigError> {
-    let mut out = Vec::with_capacity(tuple.len());
-    for entry in tuple.entries() {
-        let name = entry.name().ok_or_else(|| {
-            ConfigError::Ctmt(format!(
-                "expected `key: value` entry in `{ctx}`, found unnamed or non-name-keyed entry"
-            ))
-        })?;
-        out.push((name, entry.value()));
-    }
-    Ok(out)
+) -> Result<Vec<(&'a str, &'a Member)>, ConfigError> {
+    bindings
+        .entries()
+        .map(|(key, member)| {
+            let name = key.as_name().ok_or_else(|| {
+                ConfigError::Ctmt(format!(
+                    "expected `key: value` entry in `{ctx}`, found a non-name key"
+                ))
+            })?;
+            Ok((name, member))
+        })
+        .collect()
 }
 
-fn expect_text(value: &Value, ctx: &str) -> Result<String, ConfigError> {
+fn expect_text(member: &Member, ctx: &str) -> Result<String, ConfigError> {
+    expect_text_value(expect_value(member, ctx)?, ctx)
+}
+
+fn expect_text_value(value: &Value, ctx: &str) -> Result<String, ConfigError> {
     match value {
         Value::Scalar(Scalar::Text(s)) => Ok(s.clone()),
         _ => Err(ConfigError::Ctmt(format!("`{ctx}` must be a string"))),
     }
 }
 
-fn expect_bool(value: &Value, ctx: &str) -> Result<bool, ConfigError> {
-    match value {
+fn expect_bool(member: &Member, ctx: &str) -> Result<bool, ConfigError> {
+    match expect_value(member, ctx)? {
         Value::Scalar(Scalar::Bool(b)) => Ok(*b),
         _ => Err(ConfigError::Ctmt(format!("`{ctx}` must be a boolean"))),
     }
 }
 
-fn expect_text_list(value: &Value, ctx: &str) -> Result<Vec<String>, ConfigError> {
-    let tuple = expect_tuple(value, ctx)?;
-    let mut out = Vec::with_capacity(tuple.len());
-    for (idx, entry) in tuple.entries().enumerate() {
-        if entry.key().is_some() {
-            return Err(ConfigError::Ctmt(format!(
-                "`{ctx}` must be a tuple of unnamed strings"
-            )));
-        }
-        out.push(expect_text(entry.value(), &format!("{ctx}[{idx}]"))?);
+fn expect_text_list(member: &Member, ctx: &str) -> Result<Vec<String>, ConfigError> {
+    let tuple = expect_tuple(expect_value(member, ctx)?, ctx)?;
+    if !tuple.has_no_bindings() {
+        return Err(ConfigError::Ctmt(format!(
+            "`{ctx}` must be a tuple of unnamed strings"
+        )));
     }
-    Ok(out)
+    tuple
+        .unnamed()
+        .enumerate()
+        .map(|(idx, value)| expect_text_value(value, &format!("{ctx}[{idx}]")))
+        .collect()
 }
 
 fn package_target<'a>(name: &'a str, pkg: &'a PackageConfig) -> ReleaseTarget<'a> {
